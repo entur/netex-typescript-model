@@ -245,6 +245,20 @@ describe("fake choice groups", () => {
     expect(Object.keys(fake(overlap, "T", { fill }))).toEqual(fill ? ["C"] : ["A", "C"]);
   });
 
+  it("outer pick overrides an inner pick: (A|(B|C)) → A only", () => {
+    const lib: NetexLibrary = {
+      T: {
+        type: "object",
+        properties: { A: str, B: str, C: str },
+        "x-netex-choice-groups": [
+          { alts: [["B"], ["C"]], required: false },
+          { alts: [["A"], ["B", "C"]], required: true },
+        ],
+      },
+    };
+    expect(Object.keys(fake(lib, "T"))).toEqual(["A"]);
+  });
+
   it("collectChoiceGroups walks the inheritance chain in order", () => {
     expect(collectChoiceGroups(timeband, "Timeband").map((g) => g.alts[0])).toEqual([
       ["StartTime"],
@@ -267,8 +281,8 @@ describe("fake choice groups", () => {
 });
 
 describe("fake array bounds", () => {
-  const lib = (items: object, bounds: Record<string, number>): NetexLibrary => ({
-    P: { type: "object", properties: { Items: { type: "array", items, ...bounds } } },
+  const lib = (items: object, bounds: Record<string, number>, required: string[] = []): NetexLibrary => ({
+    P: { type: "object", properties: { Items: { type: "array", items, ...bounds } }, required },
     I: { type: "object", properties: { Label: { type: "string" } } },
     E: { type: "string", enum: ["Spring", "Summer"], "x-netex-role": "enumeration" },
     A: { type: "object", properties: { value: { type: "string" } }, "x-netex-atom": "string" },
@@ -290,9 +304,7 @@ describe("fake array bounds", () => {
       ["multi", { maxItems: 1 }, 1],
       ["multi", { minItems: 4, maxItems: 4 }, 4],
     ] as const)("fill %s, bounds %j → %i items", (fill, bounds, n) => {
-      const req = fill === "required" ? { required: ["Items"] } : {};
-      const l = lib(items, bounds);
-      Object.assign(l.P, req);
+      const l = lib(items, bounds, fill === "required" ? ["Items"] : []);
       expect(fake(l, "P", { fill }).Items).toEqual(Array(n).fill(value));
     });
   });

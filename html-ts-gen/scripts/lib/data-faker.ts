@@ -29,15 +29,15 @@ export interface FakeOpts {
 
 /**
  * Greedy choice pick, innermost group first: each group takes its first alternative that still has a
- * non-suppressed name, then suppresses names found only in its other alternatives and in no chosen one.
- * Timeband → StartTime, EndTime, DayOffset; G1=(A|B), G2=(B|C) → A, C.
+ * non-suppressed name, then suppresses every name found only in its other alternatives (even one an
+ * inner group picked: the outer choice ruled that branch out).
+ * Timeband → StartTime, EndTime, DayOffset; G1=(A|B), G2=(B|C) → A, C; (B|C) inside (A|(B|C)) → A.
  */
 function pickChoices(groups: ChoiceGroup[]): { picked: string[][]; suppressed: Set<string> } {
   return groups.reduce(
     ({ picked, suppressed }, g) => {
       const alt = g.alts.find((a) => a.some((n) => !suppressed.has(n))) ?? g.alts[0];
-      const chosen = new Set([...picked.flat(), ...alt]);
-      const drop = g.alts.filter((a) => a !== alt).flat().filter((n) => !chosen.has(n));
+      const drop = g.alts.filter((a) => a !== alt).flat().filter((n) => !alt.includes(n));
       return { picked: [...picked, alt], suppressed: new Set([...suppressed, ...drop]) };
     },
     { picked: [] as string[][], suppressed: new Set<string>() },
@@ -206,9 +206,9 @@ function fakeCollectionWrapper(
   return null;
 }
 
-/** `n` copies of `item` (objects shallow-copied, so items don't share one object). */
+/** `n` independent copies of `item`. */
 function repeat<T>(item: T, n: number): T[] {
-  return Array.from({ length: n }, () => (item && typeof item === "object" && !Array.isArray(item) ? { ...item } : item));
+  return Array.from({ length: n }, () => structuredClone(item));
 }
 
 /**
