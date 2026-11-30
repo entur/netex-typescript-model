@@ -20,8 +20,9 @@ import { deref } from "./util.js";
 
 /** Items per array in `fill: "multi"` mode, before minItems/maxItems clamping. */
 const MULTI_ITEMS = 2;
-/** Kept by `fill: "required"` even when optional: PublicationDelivery's `*_AnyVersionedKey` xsd:keys need `@id` + `@version`. */
-const IDENTITY_ATTRS = new Set(["$id", "$version"]);
+/** Kept by `fill: "required"` though optional: PublicationDelivery's `*_AnyVersionedKey` xsd:keys need `@id` + `@version`.
+ *  `@id` is left to `required` (use="required" on entities), so required fill still catches its loss (#18/#54). */
+const IDENTITY_ATTRS = new Set(["$version"]);
 
 /** One non-repeating `xsd:choice`, as stamped by the converter in `x-netex-choice-groups`. */
 export interface ChoiceGroup {
