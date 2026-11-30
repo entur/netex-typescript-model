@@ -28,7 +28,8 @@ function shouldDirectAssign(netexLibrary: NetexLibrary, refTarget: string, resol
   if (!targetDef) return false;
 
   const role = defRole(targetDef);
-  if (role === "collection" || role === "enumeration") return true;
+  // Collections are reshaped like other complex children: their items need attr/text mapping too.
+  if (role === "enumeration") return true;
 
   const atom = resolveAtom(netexLibrary, refTarget);
   if (atom && atom !== "simpleObj") return true;
@@ -116,7 +117,8 @@ export function emitHelpers(opts?: { html?: boolean; typed?: boolean; collapse?:
     attr: [
       `${kw("function")} attr(obj${tObj}, key${tStr}) {`,
       `  ${kw("const")} v = obj[${lit("'$'")} + key];`,
-      `  ${kw("return")} v !== ${kw("undefined")} ? { [${lit("'@_'")} + key]: strVal(v) } : {};`,
+      // xsd:list attributes hold arrays; XML wants one space-separated token string
+      `  ${kw("return")} v !== ${kw("undefined")} ? { [${lit("'@_'")} + key]: Array.isArray(v) ? v.join(${lit("' '")}) : strVal(v) } : {};`,
       "}",
     ],
     elem: [
@@ -252,7 +254,10 @@ function classifyProps(
     if (collapse?.collapseCollections && isRefType(p.schema)) {
       const ccRef = collapseCollAsRef(netexLibrary, canonName, p.schema);
       if (ccRef) {
-        entries.push({ kind: "refWrapped", canonName, wrapChildKey: ccRef.refChildKey });
+        // An abstract Ref child (e.g. TransportOrganisationRef) is written as its first concrete member
+        const head = ccRef.refChildKey;
+        const childKey = defRole(netexLibrary[head]) === "abstract" ? resolveConcreteElement(netexLibrary, head) : head;
+        entries.push({ kind: "refWrapped", canonName, wrapChildKey: childKey });
         continue;
       }
       const cc = collapseColl(netexLibrary, canonName, p.schema);

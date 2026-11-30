@@ -11,8 +11,8 @@
 import { XMLBuilder } from "fast-xml-parser";
 import type { NetexLibrary, Def, FlatProperty, ChoiceGroup } from "./types.js";
 import type { CollapseOpts } from "./collapse.js";
-import { collapseRef, collapseColl, collapseCollAsRef } from "./collapse.js";
-import { classifySchema, defRole, isDynNocRef, isRefType } from "./classify.js";
+import { collapseRef, collapseColl, collapseCollAsRef, resolveCollRefVerStruct, resolveCollVerStruct } from "./collapse.js";
+import { classifySchema, defRole, isDynNocRef, isRefType, refTarget } from "./classify.js";
 import { flattenAllOf, collectRequired, collectChoiceGroups } from "./schema-nav.js";
 import { resolvePropertyType, resolveAtom } from "./type-res.js";
 import { resolveConcreteElement } from "./dep-graph.js";
@@ -142,6 +142,9 @@ function tryFakeShallow(netexLibrary: NetexLibrary, typeName: string): Record<st
       else result[propName] = "string";
     } else if (shape.kind === "enum") {
       result[propName] = shape.values[0] ?? "string";
+    } else if (shape.kind === "refArray" && netexLibrary[shape.target]?.enum) {
+      // xsd:list of enum tokens (e.g. InfoLink @typeOfInfoLink): one valid token
+      result[propName] = [netexLibrary[shape.target].enum[0]];
     } else if (shape.kind === "ref") {
       const innerDef = netexLibrary[shape.target];
       if (innerDef?.enum) {
@@ -206,9 +209,57 @@ function fakeCollectionWrapper(
   return null;
 }
 
+/**
+ * Fake a `_RelStructure` collection with the child the collapse logic picks (a Ref child
+ * first, else its single entity/structure child), repeated per the child's bounds.
+ * Other children stay out, so collapsed and uncollapsed views agree. Null when neither fits.
+ */
+function fakeCollection(
+  netexLibrary: NetexLibrary,
+  collName: string,
+  reps: (arraySchema: Def) => number,
+): Record<string, unknown> | null {
+  const key = resolveCollRefVerStruct(netexLibrary, collName)?.refChildKey
+    ?? resolveCollVerStruct(netexLibrary, collName)?.childKey;
+  const child = key && flattenAllOf(netexLibrary, collName).find((p) => p.prop[1] === key);
+  if (!child) return null;
+  const isArr = child.schema.type === "array" && child.schema.items;
+  const itemSchema = isArr ? child.schema.items : child.schema;
+  const target = refTarget(itemSchema);
+  const item = fakeValue(netexLibrary, collName, key, itemSchema, reps)
+    ?? (target ? fakeMinimal(netexLibrary, target) : undefined);
+  if (item === undefined || (Array.isArray(item) && item.length === 0)) return null;
+  return { [key]: isArr ? repeat(item, reps(child.schema)) : item };
+}
+
+/** Types being minimally faked right now; breaks entity → collection → entity cycles. */
+const minimalInProgress = new Set<string>();
+
+/**
+ * A minimal valid instance of a complex item the shallow faker can't build: its required
+ * properties, plus `$version` when it has one (PublicationDelivery's `*_AnyVersionedKey`
+ * xsd:keys need `@id` + `@version` on nested entities too). Undefined on a cycle.
+ */
+function fakeMinimal(netexLibrary: NetexLibrary, name: string): Record<string, unknown> | undefined {
+  if (minimalInProgress.has(name)) return undefined;
+  minimalInProgress.add(name);
+  try {
+    const out = fake(netexLibrary, name, { fill: "required" });
+    const hasVersion = flattenAllOf(netexLibrary, name).some((p) => p.prop[1] === "$version");
+    return hasVersion ? { ...out, $version: "1" } : out;
+  } finally {
+    minimalInProgress.delete(name);
+  }
+}
+
 /** `n` independent copies of `item`. */
 function repeat<T>(item: T, n: number): T[] {
-  return Array.from({ length: n }, () => structuredClone(item));
+  // Distinct $id per copy: identity constraints (xsd:key/unique) reject duplicate ids.
+  return Array.from({ length: n }, (_, i) => {
+    const copy = structuredClone(item);
+    if (i > 0 && isObj(copy) && typeof copy.$id === "string") copy.$id = `${copy.$id}-${i + 1}`;
+    return copy;
+  });
 }
 
 /**
@@ -281,7 +332,7 @@ function fakeValue(
     if (role === "abstract" && targetDef?.["x-netex-sg-members"]) {
       return fakeRef(netexLibrary, resolveConcreteElement(netexLibrary, shape.target));
     }
-    if (role === "collection") return [];
+    if (role === "collection") return fakeCollection(netexLibrary, shape.target, reps) ?? [];
 
     // Empty-object types (e.g. Extensions — xsd:any wrapper, no properties).
     // Skip — emitting content for an element-only empty type causes validation errors
@@ -349,6 +400,8 @@ function fakeValue(
 
 // ── Interface-shape transform ────────────────────────────────────────────────
 
+/** Attribute or text value for XMLBuilder: booleans as text, xsd:list arrays as one space-separated token string. */
+const xmlText = (v: unknown): unknown => (Array.isArray(v) ? v.join(" ") : typeof v === "boolean" ? String(v) : v);
 const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
 /** A faked ref object (or array of them) → its ref string(s); undefined when nothing is left. */
 const refsOf = (v: unknown): unknown => {
@@ -421,8 +474,9 @@ export function flattenFake(
         const val = result[canon];
         if (val && typeof val === "object" && !Array.isArray(val)) {
           const inner = (val as Record<string, unknown>)[cc.childKey];
-          if (inner !== undefined) result[canon] = inner;
-          else delete result[canon];
+          // Unwrapped items are cc.target objects: flatten them too (their refs collapse as well)
+          const flatItem = (i: unknown) => (isObj(i) ? flattenFake(netexLibrary, cc.target, i, { collapse }) : i);
+          setOrDelete(result, canon, Array.isArray(inner) ? inner.map(flatItem) : inner === undefined ? undefined : flatItem(inner));
         } else if (Array.isArray(val) && val.length === 0) {
           delete result[canon];
         }
@@ -489,9 +543,9 @@ function toXmlShapePlain(obj: Record<string, unknown>): Record<string, unknown> 
   for (const [key, val] of Object.entries(obj)) {
     if (val === undefined) continue;
     if (key.startsWith("$")) {
-      out[`@_${key.slice(1)}`] = typeof val === "boolean" ? String(val) : val;
+      out[`@_${key.slice(1)}`] = xmlText(val);
     } else if (isSimpleContent && key === "value") {
-      out["#text"] = typeof val === "boolean" ? String(val) : val;
+      out["#text"] = xmlText(val);
     } else if (Array.isArray(val)) {
       out[key] = val.map((item) =>
         typeof item === "object" && item !== null
@@ -552,13 +606,13 @@ export function toXmlShape(
 
     // Attributes: $ → @_
     if (canonName.startsWith("$")) {
-      out[`@_${canonName.slice(1)}`] = typeof val === "boolean" ? String(val) : val;
+      out[`@_${canonName.slice(1)}`] = xmlText(val);
       continue;
     }
 
     // simpleContent: value → #text
     if (isSimpleContent && canonName === "value") {
-      out["#text"] = typeof val === "boolean" ? String(val) : val;
+      out["#text"] = xmlText(val);
       continue;
     }
 
@@ -617,7 +671,7 @@ export function toXmlShape(
     const val = obj[key];
     if (val === undefined) continue;
     if (key.startsWith("$")) {
-      out[`@_${key.slice(1)}`] = typeof val === "boolean" ? String(val) : val;
+      out[`@_${key.slice(1)}`] = xmlText(val);
     } else if (typeof val === "boolean") {
       out[key] = String(val);
     } else if (typeof val === "object" && val !== null) {
