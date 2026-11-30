@@ -5,7 +5,9 @@ import { tmpdir } from "node:os";
 import { expect } from "vitest";
 import type { Def, NetexLibrary } from "../types.js";
 import { flattenAllOf } from "../schema-nav.js";
-import { collapseColl, collapseCollAsRef } from "../collapse.js";
+import type { CollapseOpts } from "../collapse.js";
+import { makeInlineCodeBlock } from "../to-xml-shape.js";
+import { lcFirst } from "../util.js";
 
 export { loadNetexLibrary } from "../loader.js";
 
@@ -38,19 +40,24 @@ export const ref = (name: string): Def => ({ $ref: `#/definitions/${name}` });
  */
 export const ownSchemas = (def: Def): Def[] => [def, ...(def.allOf ?? [])];
 
+// ── Generated mapping ────────────────────────────────────────────────────────
+
+export const COLLAPSE_BOTH: CollapseOpts = { collapseRefs: true, collapseCollections: true };
+
 /**
- * The child `fake()` must fill in a collection-role property (#53): the Ref child first,
- * else the single entity/structure child. Same pick as `--collapse-collections`.
+ * Eval the generated mapping code (untyped JS) for a definition and return its root `xxxToXmlShape`.
  * @param {NetexLibrary} lib JSON Schema definitions.
- * @param {Def} propSchema The collection property's schema.
- * @returns {{ child: string; item?: string } | null} Child key inside the wrapper, plus the item
- *   definition for an entity/structure child; null when the collection doesn't collapse.
+ * @param {string} name Definition name.
+ * @param {{ excludeProps?: Set<string>; collapse?: CollapseOpts }} [opts] Passed to `makeInlineCodeBlock`.
+ * @returns {(obj: Record<string, unknown>) => Record<string, unknown>} The mapping function.
  */
-export function collPick(lib: NetexLibrary, propSchema: Def): { child: string; item?: string } | null {
-  const r = collapseCollAsRef(lib, "", propSchema);
-  if (r) return { child: r.refChildKey };
-  const c = collapseColl(lib, "", propSchema);
-  return c && { child: c.childKey, item: c.target };
+export function evalMapping(
+  lib: NetexLibrary,
+  name: string,
+  opts?: { excludeProps?: Set<string>; collapse?: CollapseOpts },
+): (obj: Record<string, unknown>) => Record<string, unknown> {
+  const code = makeInlineCodeBlock(lib, name, { ...opts, html: false, typed: false, props: flattenAllOf(lib, name) });
+  return new Function(code.replace(/^export /m, "") + `\nreturn ${lcFirst(name)}ToXmlShape;`)();
 }
 
 // ── Converter (json-schema/xsd-to-jsonschema.js) ────────────────────────────
@@ -142,7 +149,7 @@ export const EXTENSIVE: TestEntity[] = [
 
 // ── PublicationDelivery wrapper ──────────────────────────────────────────────
 
-export function wrapInPublicationDelivery(entity: TestEntity, entityXml: string): string {
+function wrapInPublicationDelivery(entity: TestEntity, entityXml: string): string {
   return [
     '<?xml version="1.0" encoding="UTF-8"?>',
     '<PublicationDelivery xmlns="http://www.netex.org.uk/netex"',
@@ -164,7 +171,7 @@ export function wrapInPublicationDelivery(entity: TestEntity, entityXml: string)
 
 // ── xmllint helper ───────────────────────────────────────────────────────────
 
-export function validateWithXmllint(xml: string): { valid: boolean; stderr: string } {
+function validateWithXmllint(xml: string): { valid: boolean; stderr: string } {
   const tmpDir = mkdtempSync(join(tmpdir(), "netex-xsd-"));
   const tmpFile = join(tmpDir, "test.xml");
   try {
@@ -207,7 +214,7 @@ export function warmupXmllint(): void {
  * Keyref errors are test-isolation artifacts — referenced entities
  * aren't in the single-entity test document.
  */
-export function nonKeyrefErrors(stderr: string): string[] {
+function nonKeyrefErrors(stderr: string): string[] {
   return stderr
     .split("\n")
     .filter((l) => l.includes("Schemas validity error"))

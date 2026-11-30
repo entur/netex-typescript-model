@@ -144,10 +144,10 @@ describe("fake", () => {
 
   it("fills reference properties with ref mock object", () => {
     const result = fake(syntheticNetexLibrary, "MyEntity");
-    const ref = result.ThingRef as Record<string, unknown>;
-    expect(ref).toBeDefined();
-    expect(typeof ref.value).toBe("string");
-    expect(typeof ref.$ref).toBe("string");
+    const thingRef = result.ThingRef as Record<string, unknown>;
+    expect(thingRef).toBeDefined();
+    expect(typeof thingRef.value).toBe("string");
+    expect(typeof thingRef.$ref).toBe("string");
   });
 
   // #53: was `[]`; a collection now holds its picked child (see "fake _RelStructure collections")

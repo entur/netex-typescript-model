@@ -4,7 +4,7 @@ import { fake, flattenFake, buildXml, serialize, toXmlShape as dataFakerToXmlSha
 import type { CollapseOpts } from "../collapse.js";
 import type { NetexLibrary } from "../types.js";
 import { lcFirst } from "../util.js";
-import { loadNetexLibrary, ref } from "./test-helpers.js";
+import { loadNetexLibrary, ref, evalMapping, COLLAPSE_BOTH } from "./test-helpers.js";
 
 const netexLibrary = loadNetexLibrary();
 
@@ -89,20 +89,13 @@ describe("abstract ref head inside a collection is emitted under its concrete me
       required: ["ref"],
     },
   };
-  const mapping = (collapse?: CollapseOpts) =>
-    new Function(
-      makeInlineCodeBlock(lib, "Org", { html: false, typed: false, collapse }).replace(/^export /m, "") +
-        "\nreturn orgToXmlShape;",
-    )() as (o: Record<string, unknown>) => Record<string, unknown>;
-  const COLLAPSE_BOTH: CollapseOpts = { collapseRefs: true, collapseCollections: true };
+  const viaMapping = (collapse?: CollapseOpts) => () =>
+    buildXml("Org", evalMapping(lib, "Org", { collapse })(flattenFake(lib, "Org", fake(lib, "Org"), { collapse })));
 
   it.each([
     ["schema shape (fake → serialize)", () => serialize(lib, "Org", fake(lib, "Org"))],
-    ["generated mapping, interface shape", () => buildXml("Org", mapping()(flattenFake(lib, "Org", fake(lib, "Org"))))],
-    [
-      "generated mapping, collapsed",
-      () => buildXml("Org", mapping(COLLAPSE_BOTH)(flattenFake(lib, "Org", fake(lib, "Org"), { collapse: COLLAPSE_BOTH }))),
-    ],
+    ["generated mapping, interface shape", viaMapping()],
+    ["generated mapping, collapsed", viaMapping(COLLAPSE_BOTH)],
   ])("%s", (_, xml) => {
     const out = xml();
     expect(out).toContain("<AuthorityRef");

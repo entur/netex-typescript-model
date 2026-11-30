@@ -1,8 +1,8 @@
 import { describe, it, expect } from "vitest";
 import { fake, serialize } from "../data-faker.js";
-import { buildTypeOverrides } from "../collapse.js";
+import { collapseColl, collapseCollAsRef } from "../collapse.js";
 import { collectRequired, flattenAllOf } from "../schema-nav.js";
-import { loadNetexLibrary, collPick, CORE } from "./test-helpers.js";
+import { loadNetexLibrary, CORE } from "./test-helpers.js";
 
 const lib = loadNetexLibrary();
 const vtMock = fake(lib, "VehicleType");
@@ -164,12 +164,20 @@ const requiredProps = (name: string): string[] => {
   return flattenAllOf(lib, name).filter((p) => req.has(p.prop[0])).map((p) => p.prop[1]);
 };
 
+/**
+ * Every collapsible collection prop and the child `fake()` must fill in it: the Ref child first, else the
+ * single entity/structure child (`item`). Same props and pick as `buildTypeOverrides({ collapseCollections })`.
+ */
+const collectionPicks = (name: string): { k: string; child: string; item?: string }[] =>
+  flattenAllOf(lib, name).flatMap(({ prop: [, k], schema }) => {
+    const r = collapseCollAsRef(lib, k, schema);
+    if (r) return [{ k, child: r.refChildKey }];
+    const c = collapseColl(lib, k, schema);
+    return c ? [{ k, child: c.childKey, item: c.target }] : [];
+  });
+
 describe.each(CORE)("fake fills $name _RelStructure collections", ({ name }) => {
-  const props = flattenAllOf(lib, name);
-  const picks = [...buildTypeOverrides(lib, name, { collapseCollections: true }, props).keys()].map((k) => ({
-    k,
-    ...collPick(lib, props.find((p) => p.prop[1] === k)!.schema)!,
-  }));
+  const picks = collectionPicks(name);
 
   it.each([
     [undefined, 1],
