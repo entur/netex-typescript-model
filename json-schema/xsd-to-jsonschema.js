@@ -26,6 +26,11 @@ const XSD_NS = "http://www.w3.org/2001/XMLSchema";
 
 const REF_PREFIX = "#/definitions/";
 
+// Particles walked for content; ONCE is the occurrence context of a type's top-level content
+// (min: absolute minimum → required; pmin: minimum count once present → minItems; max → array/maxItems).
+const PARTICLE_TAGS = new Set(["element", "group", "choice", "sequence", "all"]);
+const ONCE = { min: 1, pmin: 1, max: 1 };
+
 function deref(ref) {
   return ref.startsWith(REF_PREFIX) ? ref.substring(REF_PREFIX.length) : ref;
 }
@@ -430,41 +435,25 @@ class XsdToJsonSchema {
     const result = { type: "object" };
     if (desc) result.description = desc;
     if (attr(ct, "mixed") === "true") result["x-netex-mixed"] = true;
-    const { properties, required } = this.extractProperties(ct);
-
-    this.processAttributes(ct, properties);
-    this.inlineAttributeGroups(ct, properties);
-
-    if (Object.keys(properties).length > 0) result.properties = properties;
-    if (required.length > 0) result.required = required;
-
-    return result;
+    return Object.assign(result, this.extractContent(ct));
   }
 
   convertComplexContent(cc) {
     const ext = getFirstChild(cc, XSD_NS, "extension");
     if (ext) {
-      const base = attr(ext, "base");
-      const baseRef = this.resolveTypeRef(base);
-      const { properties, required } = this.extractProperties(ext);
-
-      this.processAttributes(ext, properties);
-      this.inlineAttributeGroups(ext, properties);
-
-      const additional = {};
-      if (Object.keys(properties).length > 0) additional.properties = properties;
-      if (required.length > 0) additional.required = required;
-
-      if (Object.keys(additional).length > 0) {
-        return { allOf: [baseRef, additional] };
-      }
-      return baseRef;
+      const baseRef = this.resolveTypeRef(attr(ext, "base"));
+      const additional = this.extractContent(ext);
+      return Object.keys(additional).length > 0 ? { allOf: [baseRef, additional] } : baseRef;
     }
 
+    // Restriction restates the base content: keep only what it makes required (e.g. `id use="required"`).
     const restr = getFirstChild(cc, XSD_NS, "restriction");
     if (restr) {
       const base = attr(restr, "base");
-      return base ? this.resolveTypeRef(base) : {};
+      if (!base) return {};
+      const baseRef = this.resolveTypeRef(base);
+      const { required } = this.extractContent(restr);
+      return required ? { allOf: [baseRef, { required }] } : baseRef;
     }
 
     return {};
@@ -477,10 +466,13 @@ class XsdToJsonSchema {
       const baseSchema = this.resolveTypeRef(base);
 
       const properties = { value: baseSchema };
-      this.processAttributes(ext, properties);
-      this.inlineAttributeGroups(ext, properties);
+      const required = [];
+      this.processAttributes(ext, properties, required);
+      this.inlineAttributeGroups(ext, properties, required);
 
-      return { type: "object", properties };
+      const result = { type: "object", properties };
+      if (required.length > 0) result.required = [...new Set(required)];
+      return result;
     }
 
     const restr = getFirstChild(sc, XSD_NS, "restriction");
@@ -574,124 +566,135 @@ class XsdToJsonSchema {
 
   // ── Property extraction ────────────────────────────────────────────────────
 
-  extractProperties(node) {
-    const properties = {};
-    const required = [];
+  /**
+   * Content of a complexType, extension or restriction node: its particles and attributes.
+   * @param {Node} node - DOM node whose children are particles/attributes
+   * @returns {{properties?: Object, required?: string[], "x-netex-choice-groups"?: Object[]}} only non-empty keys
+   */
+  extractContent(node) {
+    const acc = { properties: {}, required: [], groups: [], names: [] };
+    for (const p of this.particles(node)) this.processParticle(p, acc, ONCE);
+    this.processAttributes(node, acc.properties, acc.required);
+    this.inlineAttributeGroups(node, acc.properties, acc.required);
 
-    const seq = getFirstChild(node, XSD_NS, "sequence");
-    if (seq) this.processContainer(seq, properties, required);
-
-    const choice = getFirstChild(node, XSD_NS, "choice");
-    if (choice) this.processContainer(choice, properties, []); // choice → all optional
-
-    const all = getFirstChild(node, XSD_NS, "all");
-    if (all) this.processContainer(all, properties, required);
-
-    for (const g of getChildren(node, XSD_NS, "group")) {
-      const ref = attr(g, "ref");
-      if (ref) this.inlineGroup(ref, properties, required);
-    }
-
-    return { properties, required };
+    const out = {};
+    if (Object.keys(acc.properties).length > 0) out.properties = acc.properties;
+    if (acc.required.length > 0) out.required = [...new Set(acc.required)];
+    if (acc.groups.length > 0) out["x-netex-choice-groups"] = acc.groups;
+    return out;
   }
 
-  processContainer(container, properties, required) {
-    const children = container.getChildNodes();
+  /** XSD particle children (element, group, choice, sequence, all) of a node. */
+  particles(node) {
+    const out = [];
+    const children = node.getChildNodes();
     for (let i = 0; i < children.getLength(); i++) {
       const c = children.item(i);
-      if (c.getNodeType() !== NodeConst.ELEMENT_NODE) continue;
-      if (c.getNamespaceURI() !== XSD_NS) continue;
-      const tag = c.getLocalName();
-      if (tag === "element") {
-        this.processElement(c, properties, required);
-      } else if (tag === "group") {
-        const ref = attr(c, "ref");
-        if (ref) this.inlineGroup(ref, properties, required);
-      } else if (tag === "choice") {
-        const before = new Set(Object.keys(properties));
-        this.processContainer(c, properties, []);
-        const choiceProps = Object.keys(properties).filter(k => !before.has(k));
-        if (choiceProps.length > 1) {
-          for (const k of choiceProps) {
-            properties[k]["x-netex-choice"] = choiceProps;
-          }
-        }
-      } else if (tag === "sequence") {
-        this.processContainer(c, properties, required);
-      }
+      if (c.getNodeType() === NodeConst.ELEMENT_NODE && c.getNamespaceURI() === XSD_NS && PARTICLE_TAGS.has(c.getLocalName())) out.push(c);
     }
+    return out;
   }
 
-  processElement(el, properties, required) {
+  /** minOccurs/maxOccurs of a particle; "unbounded" → Infinity. */
+  occurs(node) {
+    const min = attr(node, "minOccurs"), max = attr(node, "maxOccurs");
+    return {
+      min: min === null ? 1 : parseInt(min),
+      max: max === "unbounded" ? Infinity : max === null ? 1 : parseInt(max),
+    };
+  }
+
+  /**
+   * Walk one particle. `ctx` is the occurrence range inherited from enclosing particles;
+   * bounds multiply down the tree, so repetition on a choice/sequence/group reaches its elements.
+   */
+  processParticle(p, acc, ctx) {
+    const o = this.occurs(p);
+    if (o.max === 0) return;
+    const eff = { min: ctx.min * o.min, pmin: ctx.pmin * Math.max(o.min, 1), max: ctx.max * o.max };
+    const tag = p.getLocalName();
+    if (tag === "element") return this.processElement(p, acc, eff);
+    if (tag === "choice") return this.processChoice(p, acc, eff);
+    const body = tag === "group" ? this.groups[this.stripNs(attr(p, "ref") || "")]?.schema : p;
+    if (body) for (const c of this.particles(body)) this.processParticle(c, acc, eff);
+  }
+
+  /** Choice: alternatives are optional; a non-repeating choice records its alternatives as a group. */
+  processChoice(ch, acc, eff) {
+    const alts = this.particles(ch);
+    const multi = alts.length > 1;
+    const altCtx = { min: multi ? 0 : eff.min, pmin: multi ? 1 : eff.pmin, max: eff.max };
+    const names = alts.map((a) => {
+      const from = acc.names.length;
+      this.processParticle(a, acc, altCtx);
+      return [...new Set(acc.names.slice(from))];
+    });
+    if (eff.max > 1) return; // repeating: alternatives interleave, so they aren't exclusive
+    const filled = names.filter((n) => n.length > 0);
+    if (filled.length < 2) return;
+    const all = [...new Set(filled.flat())];
+    for (const k of all) acc.properties[k]["x-netex-choice"] = all;
+    acc.groups.push({ alts: filled, required: eff.min >= 1 && filled.length === names.length });
+  }
+
+  processElement(el, acc, eff) {
     const name = attr(el, "name");
     const ref = attr(el, "ref");
-    const minOccurs = attr(el, "minOccurs");
-    const maxOccurs = attr(el, "maxOccurs");
-    const isRequired = minOccurs !== "0";
-    const isArray = maxOccurs === "unbounded" || (maxOccurs !== null && parseInt(maxOccurs) > 1);
+    if (!name && !ref) return;
     const desc = this.extractDescription(el);
+    const arr = (items) => ({
+      type: "array",
+      items,
+      ...(eff.pmin > 1 && { minItems: eff.pmin }),
+      ...(Number.isFinite(eff.max) && { maxItems: eff.max }),
+    });
+    const isArray = eff.max > 1;
 
+    let key, schema;
     if (name) {
-      let typeSchema;
-      const typeName = attr(el, "type");
-      if (typeName) {
-        typeSchema = this.resolveTypeRef(typeName);
-      } else {
-        const ct = getFirstChild(el, XSD_NS, "complexType");
-        if (ct) {
-          typeSchema = this.convertComplexType(ct);
-        } else {
-          const st = getFirstChild(el, XSD_NS, "simpleType");
-          typeSchema = st ? this.convertSimpleType(st) : {};
-        }
-      }
-
-      typeSchema = this.withDescription(typeSchema, desc);
-      properties[name] = isArray ? { type: "array", items: typeSchema } : typeSchema;
-      if (isRequired) required.push(name);
-    } else if (ref) {
-      const refName = this.stripNs(ref);
-      const refSchema = { $ref: `${REF_PREFIX}${refName}` };
-      properties[refName] = isArray
-        ? this.withDescription({ type: "array", items: refSchema }, desc)
-        : this.withDescription(refSchema, desc);
-      if (isRequired) required.push(refName);
+      key = name;
+      const typeSchema = this.withDescription(this.elementTypeSchema(el), desc);
+      schema = isArray ? arr(typeSchema) : typeSchema;
+    } else {
+      key = this.stripNs(ref);
+      const refSchema = { $ref: `${REF_PREFIX}${key}` };
+      schema = this.withDescription(isArray ? arr(refSchema) : refSchema, desc);
     }
+    acc.properties[key] = schema;
+    acc.names.push(key);
+    if (eff.min >= 1) acc.required.push(key);
   }
 
-  inlineGroup(refName, properties, required) {
-    const localName = this.stripNs(refName);
-    const groupDef = this.groups[localName];
-    if (!groupDef) return;
-
-    const { properties: gProps, required: gReq } = this.extractProperties(groupDef.schema);
-    Object.assign(properties, gProps);
-    required.push(...gReq);
+  /** Type of a named local element: `type` attribute, inline complexType or inline simpleType. */
+  elementTypeSchema(el) {
+    const typeName = attr(el, "type");
+    if (typeName) return this.resolveTypeRef(typeName);
+    const ct = getFirstChild(el, XSD_NS, "complexType");
+    if (ct) return this.convertComplexType(ct);
+    const st = getFirstChild(el, XSD_NS, "simpleType");
+    return st ? this.convertSimpleType(st) : {};
   }
 
-  inlineAttributeGroups(node, properties) {
+  inlineAttributeGroups(node, properties, required) {
     for (const ag of getChildren(node, XSD_NS, "attributeGroup")) {
       const ref = attr(ag, "ref");
       if (!ref) continue;
-      const localName = this.stripNs(ref);
-      const groupDef = this.attrGroups[localName];
-      if (!groupDef) continue;
-
-      this.processAttributes(groupDef.schema, properties);
+      const groupDef = this.attrGroups[this.stripNs(ref)];
+      if (groupDef) this.processAttributes(groupDef.schema, properties, required);
     }
   }
 
-  processAttributes(node, properties) {
+  processAttributes(node, properties, required) {
     for (const a of getChildren(node, XSD_NS, "attribute")) {
       const name = attr(a, "name");
-      if (name) {
-        const schema = this.withDescription(
-          this.resolveTypeRef(attr(a, "type") || "xsd:string"),
-          this.extractDescription(a),
-        );
-        schema.xml = { attribute: true };
-        properties[name] = schema;
-      }
+      if (!name) continue;
+      const schema = this.withDescription(
+        this.resolveTypeRef(attr(a, "type") || "xsd:string"),
+        this.extractDescription(a),
+      );
+      schema.xml = { attribute: true };
+      properties[name] = schema;
+      if (attr(a, "use") === "required") required.push(name);
     }
   }
 
@@ -1303,7 +1306,7 @@ function collapseTransparent(schema) {
       const COPY_KEYS = [
         "allOf", "properties", "type", "enum", "items", "required",
         "anyOf", "oneOf", "pattern", "minimum", "maximum",
-        "minLength", "maxLength", "format",
+        "minLength", "maxLength", "format", "x-netex-choice-groups",
       ];
 
       // Remove wrapper's $ref or allOf (unwrap pattern 1 or 2)
