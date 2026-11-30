@@ -8,7 +8,7 @@ import {
 } from "../data-faker.js";
 import type { NetexLibrary } from "../types.js";
 import { collectChoiceGroups } from "../schema-nav.js";
-import { ref } from "./test-helpers.js";
+import { ref, evalMapping } from "./test-helpers.js";
 
 // ── defaultForType ──────────────────────────────────────────────────────────
 
@@ -395,8 +395,23 @@ describe("fake enum-list attributes", () => {
   it.each([
     ["$kinds", "role enumList"],
     ["$tokens", "inline list atom of enum items"],
-  ])("%s (%s) fakes to the first enum token as a string", (k) => {
-    expect(fake(lib, "P")[k]).toBe("web");
+  ])("%s (%s) fakes to an array holding the first enum token", (k) => {
+    expect(fake(lib, "P")[k]).toEqual(["web"]);
+  });
+
+  // Both serializers write a list attribute as space-joined tokens
+  const twoTokens = { $kinds: ["web", "app"], $tokens: ["app", "web"] };
+  it.each([
+    ["schema shape (serialize)", () => serialize(lib, "P", twoTokens)],
+    ["generated mapping", () => buildXml("P", evalMapping(lib, "P")(twoTokens))],
+  ])("%s writes list attributes space-joined", (_, xml) => {
+    const out = xml();
+    expect(out).toContain('kinds="web app"');
+    expect(out).toContain('tokens="app web"');
+  });
+
+  it("serialize writes a faked one-token list attribute as that token", () => {
+    expect(serialize(lib, "P", fake(lib, "P"))).toContain('kinds="web"');
   });
 });
 

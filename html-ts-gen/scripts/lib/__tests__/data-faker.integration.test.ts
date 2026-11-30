@@ -206,7 +206,9 @@ describe.each(CORE)("fake fills $name _RelStructure collections", ({ name }) => 
 });
 
 describe("fake enum-list attribute — InfoLink (real schema)", () => {
-  it("$typeOfInfoLink is a TypeOfInfoLinkEnumeration token, not 'string'", () => {
-    expect(lib.TypeOfInfoLinkEnumeration.enum).toContain(fake(lib, "InfoLink").$typeOfInfoLink);
+  it("$typeOfInfoLink is an array of TypeOfInfoLinkEnumeration tokens, not 'string'", () => {
+    const v = fake(lib, "InfoLink").$typeOfInfoLink;
+    expect(Array.isArray(v), `got ${JSON.stringify(v)}`).toBe(true);
+    expect(lib.TypeOfInfoLinkEnumeration.enum).toContain((v as unknown[])[0]);
   });
 });
