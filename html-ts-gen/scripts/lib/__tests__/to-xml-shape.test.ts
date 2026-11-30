@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { makeInlinedToXmlShape, makeInlineCodeBlock } from "../to-xml-shape.js";
+import { makeInlinedToXmlShape, makeInlineCodeBlock, emitHelpers } from "../to-xml-shape.js";
 import { fake, flattenFake, toXmlShape as dataFakerToXmlShape } from "../data-faker.js";
 import { lcFirst } from "../util.js";
 import { loadNetexLibrary } from "./test-helpers.js";
@@ -77,7 +77,8 @@ describe("makeInlinedToXmlShape html mode", () => {
     const html = makeInlinedToXmlShape(netexLibrary, "Contact", { html: true });
     expect(html).toContain('<span class="if-kw">');
     expect(html).toContain('<span class="if-lit">');
-    expect(html).toContain('<span class="if-prop">');
+    // Contact uses no helper with a quoted output key, so check prop highlighting on the full helper set
+    expect(emitHelpers({ html: true })).toContain('<span class="if-prop">');
   });
 
   it("Contact: html mode highlights function and return keywords", () => {

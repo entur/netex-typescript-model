@@ -69,11 +69,28 @@ function makeTaggers(html: boolean) {
 
 // ── Runtime helpers block ───────────────────────────────────────────────────
 
+/** Helper functions each entry kind calls (attr/elem also need strVal). */
+const HELPERS_BY_KIND: Record<PropKind, string[]> = {
+  attr: ["strVal", "attr"], elem: ["strVal", "elem"], complex: ["child"], array: ["mapArr"],
+  text: ["text"], rename: [], wrapArr: ["wrapArr"], refAttr: ["refAttr"],
+  childWrapped: ["childWrapped"], refWrapped: ["refWrapped"],
+};
+/** Entry kinds that call back into reshapeComplex. */
+const RECURSIVE_KINDS: ReadonlySet<PropKind> = new Set(["complex", "array", "wrapArr", "childWrapped"]);
+
+/** True when any entry calls back into the reshape callback. */
+const recurses = (entries: PropEmit[]): boolean => entries.some((e) => RECURSIVE_KINDS.has(e.kind));
+
 /**
  * Emit the runtime helper functions used by generated entity functions.
  * Function declarations hoist, so placing these at the bottom is safe.
+ *
+ * @param opts.uses - entry kinds actually emitted; only their helpers (and the
+ *   `Reshape` type, when something recurses) are written, so strict
+ *   `noUnusedLocals` output stays clean. Omitted: every helper, as before.
+ * @returns helper source, plain or HTML-highlighted
  */
-export function emitHelpers(opts?: { html?: boolean; typed?: boolean; collapse?: CollapseOpts }): string {
+export function emitHelpers(opts?: { html?: boolean; typed?: boolean; collapse?: CollapseOpts; uses?: ReadonlySet<PropKind> }): string {
   const html = opts?.html ?? false;
   const typed = opts?.typed ?? false;
   const collapse = opts?.collapse;
@@ -86,74 +103,98 @@ export function emitHelpers(opts?: { html?: boolean; typed?: boolean; collapse?:
   const tOptStr = typed ? "?: string" : "";
   const asObj = typed ? ` ${kw("as")} Obj` : "";
   const asArr = typed ? ` ${kw("as")} Obj[]` : "";
-  const lines: string[] = [];
+  const asUnkArr = typed ? ` ${kw("as")} unknown[]` : "";
+  const ref = (r: string) => `{ ${prop("'@_ref'")}: ${r} }`;
+  const mapFn = (param: string, body: string) => `${kw("function")}(${param}) { ${kw("return")} ${body}; }`;
 
-  if (typed) {
-    lines.push(`${kw("type")} Obj = Record<string, unknown>;`);
-    lines.push(`${kw("type")} Reshape = (name${tStr}, obj${tObj}) => Obj;`);
-    lines.push("");
-  }
+  const defs: Record<string, string[]> = {
+    strVal: [
+      `${kw("function")} strVal(v${tUnk}) {` +
+      ` ${kw("return")} ${kw("typeof")} v === ${lit("'boolean'")} ? String(v) : v;` +
+      ` }`,
+    ],
+    attr: [
+      `${kw("function")} attr(obj${tObj}, key${tStr}) {`,
+      `  ${kw("const")} v = obj[${lit("'$'")} + key];`,
+      `  ${kw("return")} v !== ${kw("undefined")} ? { [${lit("'@_'")} + key]: strVal(v) } : {};`,
+      "}",
+    ],
+    elem: [
+      `${kw("function")} elem(obj${tObj}, key${tStr}) {`,
+      `  ${kw("const")} v = obj[key];`,
+      `  ${kw("return")} v !== ${kw("undefined")} ? { [key]: strVal(v) } : {};`,
+      "}",
+    ],
+    child: [
+      `${kw("function")} child(obj${tObj}, key${tStr}, type${tStr}, rc${tRc}, xmlKey${tOptStr}) {`,
+      `  ${kw("const")} k = xmlKey || key;`,
+      `  ${kw("return")} obj[key] !== ${kw("undefined")} ? { [k]: rc(type, obj[key]${asObj}) } : {};`,
+      "}",
+    ],
+    mapArr: [
+      `${kw("function")} mapArr(obj${tObj}, key${tStr}, type${tStr}, rc${tRc}, xmlKey${tOptStr}) {`,
+      `  ${kw("const")} k = xmlKey || key;`,
+      `  ${kw("return")} obj[key] !== ${kw("undefined")}`,
+      `    ? { [k]: (obj[key]${asArr}).map(${mapFn(`item${tObj}`, "rc(type, item)")}) }`,
+      `    : {};`,
+      "}",
+    ],
+    wrapArr: [
+      `${kw("function")} wrapArr(obj${tObj}, key${tStr}, childKey${tStr}, type${tStr}, rc${tRc}, xmlKey${tOptStr}) {`,
+      `  ${kw("const")} k = xmlKey || key;`,
+      `  ${kw("const")} arr = obj[key]${asArr};`,
+      `  ${kw("return")} arr && arr.length`,
+      `    ? { [k]: { [childKey]: arr.map(${mapFn(`item${tObj}`, "rc(type, item)")}) } }`,
+      `    : {};`,
+      "}",
+    ],
+    text: [
+      `${kw("function")} text(obj${tObj}) {`,
+      `  ${kw("return")} obj[${lit("'value'")}] !== ${kw("undefined")} ? { ${prop("'#text'")}: obj[${lit("'value'")}] } : {};`,
+      "}",
+    ],
+    // Collapsed refs/collections hold one value or an occurrence array of them.
+    refAttr: [
+      `${kw("function")} refAttr(obj${tObj}, key${tStr}, xk${tOptStr}) {`,
+      `  ${kw("const")} v = obj[key];`,
+      `  ${kw("if")} (v === ${kw("undefined")}) ${kw("return")} {};`,
+      `  ${kw("return")} { [xk || key]: Array.isArray(v) ? v.map(${mapFn(`r${tUnk}`, ref("r"))}) : ${ref("v")} };`,
+      "}",
+    ],
+    childWrapped: [
+      `${kw("function")} childWrapped(obj${tObj}, key${tStr}, wrapName${tStr}, type${tStr}, rc${tRc}) {`,
+      `  ${kw("const")} v = obj[key];`,
+      `  ${kw("if")} (v === ${kw("undefined")}) ${kw("return")} {};`,
+      `  ${kw("return")} { [key]: { [wrapName]: Array.isArray(v) ? v.map(${mapFn(`x${tUnk}`, `rc(type, x${asObj})`)}) : rc(type, v${asObj}) } };`,
+      "}",
+    ],
+    refWrapped: [
+      `${kw("function")} refWrapped(obj${tObj}, key${tStr}, childKey${tStr}) {`,
+      `  ${kw("const")} v = obj[key];`,
+      `  ${kw("if")} (v === ${kw("undefined")}) ${kw("return")} {};`,
+      `  ${kw("return")} { [key]: { [childKey]: ((Array.isArray(v) ? v : [v])${asUnkArr}).map(${mapFn(`r${tUnk}`, ref("r"))}) } };`,
+      "}",
+    ],
+  };
 
-  lines.push(
-    `${kw("function")} strVal(v${tUnk}) {` +
-    ` ${kw("return")} ${kw("typeof")} v === ${lit("'boolean'")} ? String(v) : v;` +
-    ` }`,
-  );
-  lines.push("");
-  lines.push(`${kw("function")} attr(obj${tObj}, key${tStr}) {`);
-  lines.push(`  ${kw("const")} v = obj[${lit("'$'")} + key];`);
-  lines.push(`  ${kw("return")} v !== ${kw("undefined")} ? { [${lit("'@_'")} + key]: strVal(v) } : {};`);
-  lines.push("}");
-  lines.push("");
-  lines.push(`${kw("function")} elem(obj${tObj}, key${tStr}) {`);
-  lines.push(`  ${kw("const")} v = obj[key];`);
-  lines.push(`  ${kw("return")} v !== ${kw("undefined")} ? { [key]: strVal(v) } : {};`);
-  lines.push("}");
-  lines.push("");
-  lines.push(`${kw("function")} child(obj${tObj}, key${tStr}, type${tStr}, rc${tRc}, xmlKey${tOptStr}) {`);
-  lines.push(`  ${kw("const")} k = xmlKey || key;`);
-  lines.push(`  ${kw("return")} obj[key] !== ${kw("undefined")} ? { [k]: rc(type, obj[key]${asObj}) } : {};`);
-  lines.push("}");
-  lines.push("");
-  lines.push(`${kw("function")} mapArr(obj${tObj}, key${tStr}, type${tStr}, rc${tRc}, xmlKey${tOptStr}) {`);
-  lines.push(`  ${kw("const")} k = xmlKey || key;`);
-  lines.push(`  ${kw("return")} obj[key] !== ${kw("undefined")}`);
-  lines.push(`    ? { [k]: (obj[key]${asArr}).map(${kw("function")}(item${tObj}) { ${kw("return")} rc(type, item); }) }`);
-  lines.push(`    : {};`);
-  lines.push("}");
-  lines.push("");
-  lines.push(`${kw("function")} wrapArr(obj${tObj}, key${tStr}, childKey${tStr}, type${tStr}, rc${tRc}, xmlKey${tOptStr}) {`);
-  lines.push(`  ${kw("const")} k = xmlKey || key;`);
-  lines.push(`  ${kw("const")} arr = obj[key]${asArr};`);
-  lines.push(`  ${kw("return")} arr && arr.length`);
-  lines.push(`    ? { [k]: { [childKey]: arr.map(${kw("function")}(item${tObj}) { ${kw("return")} rc(type, item); }) } }`);
-  lines.push(`    : {};`);
-  lines.push("}");
-  lines.push("");
-  lines.push(`${kw("function")} text(obj${tObj}) {`);
-  lines.push(`  ${kw("return")} obj[${lit("'value'")}] !== ${kw("undefined")} ? { ${prop("'#text'")}: obj[${lit("'value'")}] } : {};`);
-  lines.push("}");
+  const legacy = [
+    "strVal", "attr", "elem", "child", "mapArr", "wrapArr", "text",
+    ...(collapse?.collapseRefs || collapse?.collapseCollections ? ["refAttr"] : []),
+    ...(collapse?.collapseCollections ? ["childWrapped", "refWrapped"] : []),
+  ];
+  const wanted = opts?.uses ? new Set([...opts.uses].flatMap((k) => HELPERS_BY_KIND[k])) : new Set(legacy);
+  const order = Object.keys(defs).filter((n) => wanted.has(n));
+  const needsReshape = opts?.uses ? recurses([...opts.uses].map((kind) => ({ kind, canonName: "" }))) : true;
 
-  if (collapse?.collapseRefs || collapse?.collapseCollections) {
-    lines.push("");
-    lines.push(`${kw("function")} refAttr(obj${tObj}, key${tStr}, xk${tOptStr}) {`);
-    lines.push(`  ${kw("return")} obj[key] !== ${kw("undefined")} ? { [xk || key]: { ${prop("'@_ref'")}: obj[key] } } : {};`);
-    lines.push("}");
-  }
-
-  if (collapse?.collapseCollections) {
-    lines.push("");
-    lines.push(`${kw("function")} childWrapped(obj${tObj}, key${tStr}, wrapName${tStr}, type${tStr}, rc${tRc}) {`);
-    lines.push(`  ${kw("return")} obj[key] !== ${kw("undefined")} ? { [key]: { [wrapName]: rc(type, obj[key]${asObj}) } } : {};`);
-    lines.push("}");
-  }
-
-  return lines.join("\n");
+  const types = typed
+    ? [`${kw("type")} Obj = Record<string, unknown>;`, ...(needsReshape ? [`${kw("type")} Reshape = (name${tStr}, obj${tObj}) => Obj;`] : []), ""]
+    : [];
+  return [...types, ...order.flatMap((n, i) => (i > 0 ? ["", ...defs[n]] : defs[n]))].join("\n");
 }
 
 // ── Property classification ─────────────────────────────────────────────────
 
-type PropKind = "attr" | "elem" | "complex" | "array" | "text" | "rename" | "wrapArr" | "refAttr" | "childWrapped";
+type PropKind = "attr" | "elem" | "complex" | "array" | "text" | "rename" | "wrapArr" | "refAttr" | "childWrapped" | "refWrapped";
 
 interface PropEmit {
   kind: PropKind;
@@ -211,7 +252,7 @@ function classifyProps(
     if (collapse?.collapseCollections && isRefType(p.schema)) {
       const ccRef = collapseCollAsRef(netexLibrary, canonName, p.schema);
       if (ccRef) {
-        entries.push({ kind: "refAttr", canonName });
+        entries.push({ kind: "refWrapped", canonName, wrapChildKey: ccRef.refChildKey });
         continue;
       }
       const cc = collapseColl(netexLibrary, canonName, p.schema);
@@ -305,6 +346,8 @@ function fmtEntry(e: PropEmit, cb: string, t: Taggers): string {
     }
     case "childWrapped":
       return `...childWrapped(obj, ${lit("'" + e.canonName + "'")}, ${lit("'" + e.wrapChildKey + "'")}, ${lit("'" + e.refTarget + "'")}, ${cb})`;
+    case "refWrapped":
+      return `...refWrapped(obj, ${lit("'" + e.canonName + "'")}, ${lit("'" + e.wrapChildKey + "'")})`;
   }
 }
 
@@ -365,11 +408,14 @@ export function makeInlinedToXmlShape(
   // Function signature
   const tObj = typed ? ": Obj" : "";
   const tRc = typed ? ": Reshape" : "";
-  const cbParam = (opts?.callbackAsParam ?? true) ? `, ${cb}${tRc}` : "";
+  // Leaf functions never call back, so they neither take nor get passed the callback (#42).
+  const cbParam = (opts?.callbackAsParam ?? true) && recurses(entries) ? `, ${cb}${tRc}` : "";
 
   const lines: string[] = [];
   const exp = opts?.exported ? `${kw("export")} ` : "";
-  lines.push(`${exp}${kw("function")} ${fnName}(obj${tObj}${cbParam})${tObj} {`);
+  // A type with no mapped properties ignores its input; "_" keeps noUnusedParameters quiet (#42).
+  const objParam = entries.length > 0 ? "obj" : "_obj";
+  lines.push(`${exp}${kw("function")} ${fnName}(${objParam}${tObj}${cbParam})${tObj} {`);
   lines.push(`  ${kw("return")} {`);
   lines.push(...bodyLines);
   lines.push("  };");
@@ -377,7 +423,7 @@ export function makeInlinedToXmlShape(
 
   const fn = lines.join("\n");
   if (opts?.includeHelpers === false) return fn;
-  return fn + "\n\n" + emitHelpers({ html, typed, collapse: opts?.collapse });
+  return fn + "\n\n" + emitHelpers({ html, typed, collapse: opts?.collapse, uses: new Set(entries.map((e) => e.kind)) });
 }
 
 /** Unique complex/array ref targets from classified entries. */
@@ -448,7 +494,12 @@ export function makeInlineCodeBlock(
   );
 
   const sharedOpts = { callbackName: "reshapeComplex", html, typed, includeHelpers: false, collapse } as const;
-  const helpers = emitHelpers({ html, typed, collapse });
+  const entriesByTarget = new Map(targets.map((t) => {
+    const props = flattenAllOf(netexLibrary, t);
+    return [t, { props, entries: classifyProps(netexLibrary, t, props, collapse) }] as const;
+  }));
+  const uses = new Set([rootEntries, ...[...entriesByTarget.values()].map((v) => v.entries)].flat().map((e) => e.kind));
+  const helpers = emitHelpers({ html, typed, collapse, uses });
 
   if (targets.length === 0) {
     const entityFn = makeInlinedToXmlShape(netexLibrary, name, {
@@ -468,7 +519,8 @@ export function makeInlineCodeBlock(
   dispatchLines.push(`  ${kw("switch")} (name) {`);
   for (const t of targets) {
     const fn = lcFirst(t) + "ToXmlShape";
-    dispatchLines.push(`    ${kw("case")} ${lit("'" + t + "'")}: ${kw("return")} ${fn}(obj, reshapeComplex);`);
+    const arg = recurses(entriesByTarget.get(t)!.entries) ? ", reshapeComplex" : "";
+    dispatchLines.push(`    ${kw("case")} ${lit("'" + t + "'")}: ${kw("return")} ${fn}(obj${arg});`);
   }
   dispatchLines.push(`    ${kw("default")}: ${kw("return")} obj;`);
   dispatchLines.push("  }");
@@ -485,8 +537,7 @@ export function makeInlineCodeBlock(
   const childOpts = { ...sharedOpts, callbackAsParam: true } as const;
   const fpByTarget = new Map<string, { fp: string; props: FlatProperty[] }>();
   for (const t of targets) {
-    const props = flattenAllOf(netexLibrary, t);
-    const entries = classifyProps(netexLibrary, t, props, collapse);
+    const { props, entries } = entriesByTarget.get(t)!;
     const fp = entries.map(e => e.kind + ":" + e.canonName + ":" + (e.refTarget || "") + ":" + (e.xmlKey || "") + ":" + (e.wrapChildKey || "")).join("|");
     fpByTarget.set(t, { fp, props });
   }

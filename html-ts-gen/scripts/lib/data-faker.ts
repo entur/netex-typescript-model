@@ -349,6 +349,19 @@ function fakeValue(
 
 // ── Interface-shape transform ────────────────────────────────────────────────
 
+const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
+/** A faked ref object (or array of them) → its ref string(s); undefined when nothing is left. */
+const refsOf = (v: unknown): unknown => {
+  const one = (o: unknown) => (isObj(o) ? (o.$ref ?? o.value) : undefined);
+  if (!Array.isArray(v)) return one(v);
+  const refs = v.map(one).filter((r) => r !== undefined);
+  return refs.length > 0 ? refs : undefined;
+};
+const setOrDelete = (o: Record<string, unknown>, k: string, v: unknown): void => {
+  if (v === undefined) delete o[k];
+  else o[k] = v;
+};
+
 /**
  * Transform a `fake()` output to match the shape declared by `generateInterface()`.
  *
@@ -389,13 +402,7 @@ export function flattenFake(
     if (collapse?.collapseRefs && isRefType(p.schema)) {
       const cr = collapseRef(netexLibrary, canon, p.schema);
       if (cr) {
-        const val = result[canon];
-        if (val && typeof val === "object" && !Array.isArray(val)) {
-          const obj = val as Record<string, unknown>;
-          const ref = obj.$ref ?? obj.value;
-          if (ref !== undefined) result[canon] = ref;
-          else delete result[canon];
-        }
+        setOrDelete(result, canon, refsOf(result[canon]));
         continue;
       }
     }
@@ -405,19 +412,8 @@ export function flattenFake(
       const ccRef = collapseCollAsRef(netexLibrary, canon, p.schema);
       if (ccRef) {
         const val = result[canon];
-        if (val && typeof val === "object" && !Array.isArray(val)) {
-          const refChild = (val as Record<string, unknown>)[ccRef.refChildKey];
-          if (refChild && typeof refChild === "object" && !Array.isArray(refChild)) {
-            const obj = refChild as Record<string, unknown>;
-            const ref = obj.$ref ?? obj.value;
-            if (ref !== undefined) result[canon] = ref;
-            else delete result[canon];
-          } else {
-            delete result[canon];
-          }
-        } else if (Array.isArray(val) && val.length === 0) {
-          delete result[canon];
-        }
+        const refChild = isObj(val) ? val[ccRef.refChildKey] : undefined;
+        setOrDelete(result, canon, refsOf(refChild));
         continue;
       }
       const cc = collapseColl(netexLibrary, canon, p.schema);
