@@ -46,7 +46,7 @@ echo ""
 echo "=== Generating with --collapse ==="
 run_converter "$XSD_ROOT $OUT_DIR/after $CONFIG --sub-graph $SUB_GRAPH --collapse"
 
-AFTER_FILE="$OUT_DIR/after/base@${SUB_GRAPH}.schema.json"
+AFTER_FILE="$OUT_DIR/after/base@${SUB_GRAPH}@tiny.schema.json"
 if [ ! -f "$AFTER_FILE" ]; then
   echo "ERROR: Expected $AFTER_FILE not found"
   ls -la "$OUT_DIR/after/"
@@ -55,11 +55,11 @@ fi
 
 echo ""
 echo "=== Running validation ==="
-python3 test-collapse.py "$AFTER_FILE" "$BEFORE_FILE"
+node test-collapse.mjs "$AFTER_FILE" "$BEFORE_FILE"
 
 echo ""
 echo "=== Running TypeScript tests ==="
-cd ../typescript && npm test
+cd ../html-ts-gen && npm test
 
 echo ""
 echo "=== All tests passed ==="
