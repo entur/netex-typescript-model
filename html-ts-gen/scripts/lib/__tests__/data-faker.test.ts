@@ -217,7 +217,11 @@ describe("fake choice groups", () => {
         },
       ],
     },
-    Base: { type: "object", properties: { id: { ...str, xml: { attribute: true } } }, required: ["id"] },
+    Base: {
+      type: "object",
+      properties: { id: { ...str, xml: { attribute: true } }, version: { ...str, xml: { attribute: true } } },
+      required: ["id"],
+    },
   };
   const TIME_PROPS = ["StartTime", "StartEvent", "EndTime", "EndEvent", "DayOffset", "Duration"];
   const emitted = (o: Record<string, unknown>) => TIME_PROPS.filter((k) => k in o);
@@ -244,9 +248,9 @@ describe("fake choice groups", () => {
     expect(Object.keys(fake(lib, "T"))).toEqual(["A", "C"]);
   });
 
-  it("fill: required → collectRequired props plus first alternative of required groups", () => {
+  it("fill: required → collectRequired props, first alternative of required groups, and $id/$version (xsd:key)", () => {
     const out = fake(timeband, "Timeband", { fill: "required" });
-    expect(Object.keys(out).sort()).toEqual(["$id", "DayOffset", "EndTime"]);
+    expect(Object.keys(out).sort()).toEqual(["$id", "$version", "DayOffset", "EndTime"]);
   });
 
   describe("fill: multi", () => {
