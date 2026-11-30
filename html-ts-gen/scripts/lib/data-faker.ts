@@ -254,6 +254,7 @@ export function fake(netexLibrary: NetexLibrary, name: string, opts?: FakeOpts):
     opts?.fill === "required"
       ? new Set([...collectRequired(netexLibrary, name), ...groups.filter((g) => g.required).flatMap((g) => g.alts[0])])
       : null;
+  const skip = (raw: string): boolean => suppressed.has(raw) || (keep !== null && !keep.has(raw));
   // Only a real occurrence array repeats; a wrapper that merely resolves to T[] stays single.
   const reps = (s: Def): number =>
     opts?.fill === "multi" && s.type === "array" ? Math.min(Math.max(s.minItems ?? 0, MULTI_ITEMS), s.maxItems ?? Infinity) : 1;
@@ -262,8 +263,7 @@ export function fake(netexLibrary: NetexLibrary, name: string, opts?: FakeOpts):
     const propName = p.prop[1];
     const schema = p.schema;
 
-    if (keep && !keep.has(p.prop[0])) continue;
-    if (suppressed.has(p.prop[0])) continue;
+    if (skip(p.prop[0])) continue;
 
     // Legacy flat stamp: only emit the first alternative from each choice group
     const choiceGroup = groups.length ? undefined : (schema["x-netex-choice"] as string[] | undefined);

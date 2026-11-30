@@ -1,23 +1,19 @@
 /** L1 converter fidelity on real NeTEx output (generated-src/base), #57. */
 import { describe, it, expect } from "vitest";
-import type { Def } from "../types.js";
-import { collectRequired, flattenAllOf } from "../schema-nav.js";
-import { loadNetexLibrary } from "./test-helpers.js";
+import { collectRequired } from "../schema-nav.js";
+import { loadNetexLibrary, prop } from "./test-helpers.js";
 
 const lib = loadNetexLibrary();
 
-const prop = (def: string, name: string): Def | undefined =>
-  flattenAllOf(lib, def).find((p) => p.prop[0] === name)?.schema;
-
 const bounds = (def: string, name: string) => {
-  const p = prop(def, name);
+  const p = prop(lib, def, name);
   return { array: p?.type === "array", minItems: p?.minItems, maxItems: p?.maxItems };
 };
 
 describe("#52 repeating choice", () => {
   it("deckSpaces_RelStructure members are arrays", () => {
-    expect(prop("deckSpaces_RelStructure", "DeckSpaceRef")?.type).toBe("array");
-    expect(prop("deckSpaces_RelStructure", "DeckSpace_Dummy")?.type).toBe("array");
+    expect(prop(lib, "deckSpaces_RelStructure", "DeckSpaceRef")?.type).toBe("array");
+    expect(prop(lib, "deckSpaces_RelStructure", "DeckSpace_Dummy")?.type).toBe("array");
   });
 });
 

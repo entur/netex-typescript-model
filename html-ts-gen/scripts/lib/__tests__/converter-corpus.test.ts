@@ -8,7 +8,7 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { XMLParser } from "fast-xml-parser";
 import type { Def } from "../types.js";
-import { loadNetexLibrary, requireXsd, xsdRoot } from "./test-helpers.js";
+import { loadNetexLibrary, ownSchemas, requireXsd, xsdRoot } from "./test-helpers.js";
 
 const PARTICLES = new Set(["element", "sequence", "choice", "group", "all", "any"]);
 const SAMPLE = 10;
@@ -90,22 +90,14 @@ function walk(n: N, ctx: Occ, rep: boolean): { parts: Particle[]; choices: numbe
   return { parts: subs.flatMap((s) => s.parts), choices: own + subs.reduce((a, s) => a + s.choices, 0) };
 }
 
-const ownSchemas = (d: Def): Def[] => [d, ...(d.allOf ?? [])];
 const ownProps = (d: Def): Record<string, Def> =>
   Object.assign({}, ...ownSchemas(d).map((s) => s.properties ?? {}));
 
 const ONE: Occ = { amin: 1, pmin: 1, max: 1 };
 const rows = types.map(({ name, ct }) => {
-  const c = content(ct);
-  const { parts, choices } = c
-    ? c.kids.filter((k) => PARTICLES.has(k.tag)).reduce(
-        (acc, k) => {
-          const r = walk(k, ONE, false);
-          return { parts: [...acc.parts, ...r.parts], choices: acc.choices + r.choices };
-        },
-        { parts: [] as Particle[], choices: 0 },
-      )
-    : { parts: [], choices: 0 };
+  const walked = (content(ct)?.kids ?? []).filter((k) => PARTICLES.has(k.tag)).map((k) => walk(k, ONE, false));
+  const parts = walked.flatMap((r) => r.parts);
+  const choices = walked.reduce((a, r) => a + r.choices, 0);
   const counts = parts.reduce((m, p) => m.set(p.name, (m.get(p.name) ?? 0) + 1), new Map<string, number>());
   const props = ownProps(lib[name]);
   // A name repeated within one type merges into one property; its expected shape is ambiguous, so skip it.

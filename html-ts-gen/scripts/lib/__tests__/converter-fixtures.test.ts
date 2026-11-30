@@ -6,7 +6,7 @@ import { describe, it, expect, beforeAll } from "vitest";
 import { join } from "node:path";
 import type { Def, NetexLibrary } from "../types.js";
 import { collectRequired, flattenAllOf } from "../schema-nav.js";
-import { converterMissing, runConverter, fixturesDir } from "./test-helpers.js";
+import { converterMissing, runConverter, fixturesDir, prop, ownSchemas } from "./test-helpers.js";
 
 const CASES = ["repeat", "required", "restriction", "bounds", "choice"] as const;
 const GROUPS = "x-netex-choice-groups";
@@ -16,12 +16,8 @@ if (skip) console.warn(`converter-fixtures: skipped, ${skip}`);
 
 const libs = {} as Record<(typeof CASES)[number], NetexLibrary>;
 
-/** Own-or-inherited property schema by raw (XSD) name. */
-const prop = (lib: NetexLibrary, def: string, name: string): Def | undefined =>
-  flattenAllOf(lib, def).find((p) => p.prop[0] === name)?.schema;
-
-/** Choice groups on the def itself and its allOf entries (not inherited). */
-const ownGroups = (def: Def): unknown[] => [def, ...(def.allOf ?? [])].flatMap((s: Def) => s[GROUPS] ?? []);
+/** Choice groups on the def itself and its allOf entries (not inherited: placement is part of the contract). */
+const ownGroups = (def: Def): unknown[] => ownSchemas(def).flatMap((s) => s[GROUPS] ?? []);
 
 const isArr = (lib: NetexLibrary, def: string, name: string) => prop(lib, def, name)?.type === "array";
 

@@ -3,8 +3,26 @@ import { resolve, join } from "node:path";
 import { execSync, execFileSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import type { Def, NetexLibrary } from "../types.js";
+import { flattenAllOf } from "../schema-nav.js";
 
 export { loadNetexLibrary } from "../loader.js";
+
+/**
+ * Own-or-inherited property schema by raw (XSD) name.
+ * @param {NetexLibrary} lib JSON Schema definitions.
+ * @param {string} def Definition name.
+ * @param {string} name Raw property name (e.g. `id`, not `$id`).
+ * @returns {Def | undefined} The property schema, if any.
+ */
+export const prop = (lib: NetexLibrary, def: string, name: string): Def | undefined =>
+  flattenAllOf(lib, def).find((p) => p.prop[0] === name)?.schema;
+
+/**
+ * The def plus its allOf entries: every schema object that can hold own `properties`/`x-netex-*` stamps.
+ * @param {Def} def A definition.
+ * @returns {Def[]} `[def, ...def.allOf]`.
+ */
+export const ownSchemas = (def: Def): Def[] => [def, ...(def.allOf ?? [])];
 
 const JS_FLAGS = ["--experimental-options", "--js.ecmascript-version=2022", "--engine.WarnInterpreterOnly=false"];
 const CONVERTER_MAX_BUFFER = 64 * 1024 * 1024;

@@ -2,26 +2,19 @@
 import { describe, it, expect, beforeAll } from "vitest";
 import { dirname } from "node:path";
 import type { NetexLibrary } from "../types.js";
-import { deref } from "../util.js";
 import { collectRequired } from "../schema-nav.js";
 import { collectChoiceGroups } from "../data-faker.js";
 import { assemblyConfig, converterMissing, requireXsd, runConverter, xsdRoot } from "./test-helpers.js";
 
 const ROOT = "Vehicle";
-const REF_PREFIX = "#/definitions/";
 
 const skip = converterMissing();
 if (skip) console.warn(`converter-collapse: skipped, ${skip}`);
 
-/** Every `#/definitions/X` target reachable inside a value. */
-const refs = (v: unknown): string[] =>
-  Array.isArray(v)
-    ? v.flatMap(refs)
-    : v && typeof v === "object"
-      ? Object.entries(v).flatMap(([k, x]) =>
-          k === "$ref" && typeof x === "string" && x.startsWith(REF_PREFIX) ? [deref(x)] : refs(x),
-        )
-      : [];
+const REF_RE = /"\$ref":"#\/definitions\/([^"]+)"/g;
+
+/** Every `#/definitions/X` target inside a value. */
+const refs = (v: unknown): string[] => [...JSON.stringify(v).matchAll(REF_RE)].map((m) => m[1]);
 
 describe.skipIf(!!skip)(`--collapse on --sub-graph ${ROOT}`, () => {
   let before: NetexLibrary, after: NetexLibrary, collapsedCount: unknown;
