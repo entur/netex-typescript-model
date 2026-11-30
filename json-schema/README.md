@@ -96,7 +96,7 @@ Stamped on the schema object that holds `properties` (the definition itself, or 
 
 - **Array:** effective max > 1, including repetition declared only on an enclosing `choice`, `sequence` or `group ref`.
 - **`maxItems`:** effective max when finite.
-- **`minItems`:** the count once the property is present: the product of `max(minOccurs, 1)`, restarting at 1 inside an alternative of a multi-alternative choice. Emitted when > 1.
+- **`minItems`:** the count once the property is present: the product of `max(minOccurs, 1)`, restarting at 1 inside an alternative of a multi-alternative choice. Emitted when > 1. A multi-alternative choice's own `minOccurs > 1` spans its alternatives (e.g. GML `LineStringType`: `<choice minOccurs="2" maxOccurs="unbounded">pos | pointProperty</choice>`) and can't be expressed per property, so it is dropped.
 - **`required`:** effective min ≥ 1, where each alternative of a multi-alternative choice counts as 0. Elements under an optional `sequence`/`group ref` are not required.
 - **Attributes:** `use="required"` adds the name to `required` on every path: plain complexType, complexContent extension and restriction, simpleContent extension, and inlined attribute groups. simpleContent restrictions are not read (their `use="required"` restates the base, e.g. every `*RefStructure` re-declaring `ref`).
 - **complexContent restriction:** emitted as `allOf: [baseRef, { required }]` with what the restriction body requires (e.g. an entity's `id use="required"`); its particles are not re-emitted as properties. Without required names it stays a bare `$ref`.

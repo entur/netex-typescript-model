@@ -28,7 +28,8 @@ const REF_PREFIX = "#/definitions/";
 
 // Particles walked for content; ONCE is the occurrence context of a type's top-level content
 // (min: absolute minimum → required; pmin: minimum count once present → minItems; max → array/maxItems).
-const PARTICLE_TAGS = new Set(["element", "group", "choice", "sequence", "all"]);
+// "any" contributes no properties but still counts as a choice alternative (an empty one, so the choice isn't required).
+const PARTICLE_TAGS = new Set(["element", "group", "choice", "sequence", "all", "any"]);
 const ONCE = { min: 1, pmin: 1, max: 1 };
 
 function deref(ref) {
@@ -565,7 +566,7 @@ class XsdToJsonSchema {
     return out;
   }
 
-  /** XSD particle children (element, group, choice, sequence, all) of a node. */
+  /** XSD particle children (element, group, choice, sequence, all, any) of a node. */
   particles(node) {
     return getChildren(node, XSD_NS, PARTICLE_TAGS);
   }
