@@ -1,8 +1,10 @@
 import { describe, it, expect } from "vitest";
 import { makeInlinedToXmlShape, makeInlineCodeBlock, emitHelpers } from "../to-xml-shape.js";
-import { fake, flattenFake, toXmlShape as dataFakerToXmlShape } from "../data-faker.js";
+import { fake, flattenFake, buildXml, serialize, toXmlShape as dataFakerToXmlShape } from "../data-faker.js";
+import type { CollapseOpts } from "../collapse.js";
+import type { NetexLibrary } from "../types.js";
 import { lcFirst } from "../util.js";
-import { loadNetexLibrary } from "./test-helpers.js";
+import { loadNetexLibrary, ref, evalMapping, COLLAPSE_BOTH } from "./test-helpers.js";
 
 const netexLibrary = loadNetexLibrary();
 
@@ -61,6 +63,43 @@ describe("makeInlinedToXmlShape", () => {
         dataFakerToXmlShape(netexLibrary, n, obj);
       expect(fn(flat, cb)).toEqual(dataFakerToXmlShape(netexLibrary, name, raw));
     });
+  });
+});
+
+// ── Abstract substitution heads inside a collection (#53) ───────────────────
+
+describe("abstract ref head inside a collection is emitted under its concrete member", () => {
+  const attr = { type: "string", xml: { attribute: true } };
+  const refStruct = { allOf: [ref("OrgRefStructure")] };
+  const lib: NetexLibrary = {
+    Org: { type: "object", properties: { id: attr, members: ref("orgRefs_RelStructure") } },
+    orgRefs_RelStructure: {
+      type: "object",
+      "x-netex-role": "collection",
+      properties: { OrgRef: { type: "array", items: ref("OrgRef") } },
+      required: ["OrgRef"],
+    },
+    OrgRef: { ...refStruct, "x-netex-role": "abstract", "x-netex-sg-members": ["AuthorityRef", "OperatorRef"] },
+    AuthorityRef: { ...refStruct, "x-netex-role": "reference", "x-netex-substitutionGroup": "OrgRef" },
+    OperatorRef: { ...refStruct, "x-netex-role": "reference", "x-netex-substitutionGroup": "OrgRef" },
+    OrgRefStructure: {
+      type: "object",
+      "x-netex-role": "reference",
+      properties: { value: { type: "string" }, ref: attr },
+      required: ["ref"],
+    },
+  };
+  const viaMapping = (collapse?: CollapseOpts) => () =>
+    buildXml("Org", evalMapping(lib, "Org", { collapse })(flattenFake(lib, "Org", fake(lib, "Org"), { collapse })));
+
+  it.each([
+    ["schema shape (fake → serialize)", () => serialize(lib, "Org", fake(lib, "Org"))],
+    ["generated mapping, interface shape", viaMapping()],
+    ["generated mapping, collapsed", viaMapping(COLLAPSE_BOTH)],
+  ])("%s", (_, xml) => {
+    const out = xml();
+    expect(out).toContain("<AuthorityRef");
+    expect(out).not.toContain("<OrgRef");
   });
 });
 

@@ -2,13 +2,19 @@ import { existsSync, writeFileSync, mkdtempSync, rmSync, readFileSync, readdirSy
 import { resolve, join } from "node:path";
 import { execSync, execFileSync } from "node:child_process";
 import { tmpdir } from "node:os";
+import { expect } from "vitest";
 import type { Def, NetexLibrary } from "../types.js";
 import { flattenAllOf } from "../schema-nav.js";
+import type { CollapseOpts } from "../collapse.js";
+import { makeInlineCodeBlock } from "../to-xml-shape.js";
+import { lcFirst } from "../util.js";
 
 export { loadNetexLibrary } from "../loader.js";
 
 const JS_FLAGS = ["--experimental-options", "--js.ecmascript-version=2022", "--engine.WarnInterpreterOnly=false"];
 const CONVERTER_MAX_BUFFER = 64 * 1024 * 1024;
+/** xmllint message for an element instance of an abstract substitution head (#53). */
+const ABSTRACT_ELEMENT = "The element declaration is abstract";
 
 /**
  * Own-or-inherited property schema by raw (XSD) name.
@@ -33,6 +39,26 @@ export const ref = (name: string): Def => ({ $ref: `#/definitions/${name}` });
  * @returns {Def[]} `[def, ...def.allOf]`.
  */
 export const ownSchemas = (def: Def): Def[] => [def, ...(def.allOf ?? [])];
+
+// ── Generated mapping ────────────────────────────────────────────────────────
+
+export const COLLAPSE_BOTH: CollapseOpts = { collapseRefs: true, collapseCollections: true };
+
+/**
+ * Eval the generated mapping code (untyped JS) for a definition and return its root `xxxToXmlShape`.
+ * @param {NetexLibrary} lib JSON Schema definitions.
+ * @param {string} name Definition name.
+ * @param {{ excludeProps?: Set<string>; collapse?: CollapseOpts }} [opts] Passed to `makeInlineCodeBlock`.
+ * @returns {(obj: Record<string, unknown>) => Record<string, unknown>} The mapping function.
+ */
+export function evalMapping(
+  lib: NetexLibrary,
+  name: string,
+  opts?: { excludeProps?: Set<string>; collapse?: CollapseOpts },
+): (obj: Record<string, unknown>) => Record<string, unknown> {
+  const code = makeInlineCodeBlock(lib, name, { ...opts, html: false, typed: false, props: flattenAllOf(lib, name) });
+  return new Function(code.replace(/^export /m, "") + `\nreturn ${lcFirst(name)}ToXmlShape;`)();
+}
 
 // ── Converter (json-schema/xsd-to-jsonschema.js) ────────────────────────────
 
@@ -123,7 +149,7 @@ export const EXTENSIVE: TestEntity[] = [
 
 // ── PublicationDelivery wrapper ──────────────────────────────────────────────
 
-export function wrapInPublicationDelivery(entity: TestEntity, entityXml: string): string {
+function wrapInPublicationDelivery(entity: TestEntity, entityXml: string): string {
   return [
     '<?xml version="1.0" encoding="UTF-8"?>',
     '<PublicationDelivery xmlns="http://www.netex.org.uk/netex"',
@@ -145,7 +171,7 @@ export function wrapInPublicationDelivery(entity: TestEntity, entityXml: string)
 
 // ── xmllint helper ───────────────────────────────────────────────────────────
 
-export function validateWithXmllint(xml: string): { valid: boolean; stderr: string } {
+function validateWithXmllint(xml: string): { valid: boolean; stderr: string } {
   const tmpDir = mkdtempSync(join(tmpdir(), "netex-xsd-"));
   const tmpFile = join(tmpDir, "test.xml");
   try {
@@ -188,9 +214,25 @@ export function warmupXmllint(): void {
  * Keyref errors are test-isolation artifacts — referenced entities
  * aren't in the single-entity test document.
  */
-export function nonKeyrefErrors(stderr: string): string[] {
+function nonKeyrefErrors(stderr: string): string[] {
   return stderr
     .split("\n")
     .filter((l) => l.includes("Schemas validity error"))
     .filter((l) => !l.includes("key-sequence"));
+}
+
+/**
+ * Assert an entity's XML, wrapped in a PublicationDelivery, is XSD-valid apart from keyref errors.
+ * Abstract substitution heads (#53) get their own assertion so they fail by name. A failure with no
+ * schema-validity line (e.g. a parse error) fails too, instead of passing as "no errors".
+ * @param {TestEntity} entity The entity and its frame placement.
+ * @param {string} entityXml The entity element's XML.
+ */
+export function expectXsdValid(entity: TestEntity, entityXml: string): void {
+  const { valid, stderr } = validateWithXmllint(wrapInPublicationDelivery(entity, entityXml));
+  if (valid) return;
+  expect(stderr, `xmllint failed for ${entity.name} with unexpected output`).toContain("Schemas validity error");
+  const errors = nonKeyrefErrors(stderr);
+  expect(errors.filter((l) => l.includes(ABSTRACT_ELEMENT)), `${entity.name}: abstract element heads emitted`).toEqual([]);
+  expect(errors, `xmllint errors for ${entity.name}:\n${errors.join("\n")}`).toEqual([]);
 }

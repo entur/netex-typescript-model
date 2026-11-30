@@ -1,18 +1,16 @@
 import { describe, it, expect, beforeAll } from "vitest";
-import { type CollapseOpts, buildTypeOverrides } from "../collapse.js";
+import { buildTypeOverrides } from "../collapse.js";
 import { defRole } from "../classify.js";
 import { fake, flattenFake, buildXml } from "../data-faker.js";
-import { makeInlineCodeBlock } from "../to-xml-shape.js";
 import { flattenAllOf, buildExclSet } from "../schema-nav.js";
-import { lcFirst } from "../util.js";
 import {
   loadNetexLibrary,
   requireXsd,
   warmupXmllint,
   CORE,
-  wrapInPublicationDelivery,
-  validateWithXmllint,
-  nonKeyrefErrors,
+  expectXsdValid,
+  evalMapping,
+  COLLAPSE_BOTH,
 } from "./test-helpers.js";
 
 requireXsd();
@@ -35,23 +33,6 @@ const vtAllProps = flattenAllOf(netexLibrary, "VehicleType");
 const vtMock = fake(netexLibrary, "VehicleType");
 const vtExclSet = buildExclSet(vtAllProps, { explicit: VT_EXPLICIT });
 
-// ── Helpers ──────────────────────────────────────────────────────────────────
-
-type ShapeFn = (obj: Record<string, unknown>) => Record<string, unknown>;
-
-/** Eval generated mapping code (untyped JS) and return the root toXmlShape function. */
-function evalMapping(name: string, excl?: Set<string>): ShapeFn {
-  const allProps = flattenAllOf(netexLibrary, name);
-  const code = makeInlineCodeBlock(netexLibrary, name, {
-    html: false,
-    typed: false,
-    excludeProps: excl,
-    props: allProps,
-  });
-  const fnName = lcFirst(name) + "ToXmlShape";
-  return new Function(code.replace(/^export /m, "") + `\nreturn ${fnName};`)() as ShapeFn;
-}
-
 const TEST_ENTITIES = CORE
   .filter((e) => !!netexLibrary[e.name])
   .map((e) => ({ ...e, role: defRole(netexLibrary[e.name]) }));
@@ -60,15 +41,10 @@ const TEST_ENTITIES = CORE
 
 describe.each(TEST_ENTITIES)("$name generated roundtrip (schema shape)", (entity) => {
   it("mapping code produces XSD-valid XML", { timeout: 60_000 }, () => {
-    const shapeFn = evalMapping(entity.name);
+    const shapeFn = evalMapping(netexLibrary, entity.name);
     const mock = fake(netexLibrary, entity.name);
     const xmlShape = shapeFn(mock);
-    const xml = buildXml(entity.name, xmlShape);
-    const full = wrapInPublicationDelivery(entity, xml);
-    const { valid, stderr } = validateWithXmllint(full);
-    if (valid) return;
-    const errors = nonKeyrefErrors(stderr);
-    expect(errors, `xmllint errors:\n${errors.join("\n")}`).toEqual([]);
+    expectXsdValid(entity, buildXml(entity.name, xmlShape));
   });
 });
 
@@ -78,17 +54,12 @@ describe("VehicleType generated roundtrip with exclusions", () => {
   const vtEntity = CORE.find((e) => e.name === "VehicleType")!;
 
   it("mapping code with exclusions produces XSD-valid XML", { timeout: 60_000 }, () => {
-    const shapeFn = evalMapping("VehicleType", vtExclSet);
+    const shapeFn = evalMapping(netexLibrary, "VehicleType", { excludeProps: vtExclSet });
     const flat = flattenFake(netexLibrary, "VehicleType", vtMock, {
       excludeProps: vtExclSet, props: vtAllProps,
     });
     const xmlShape = shapeFn(flat);
-    const xml = buildXml("VehicleType", xmlShape);
-    const full = wrapInPublicationDelivery(vtEntity, xml);
-    const { valid, stderr } = validateWithXmllint(full);
-    if (valid) return;
-    const errors = nonKeyrefErrors(stderr);
-    expect(errors, `xmllint errors:\n${errors.join("\n")}`).toEqual([]);
+    expectXsdValid(vtEntity, buildXml("VehicleType", xmlShape));
   });
 });
 
@@ -145,48 +116,23 @@ describe("flattenFake", () => {
 
 describe.each(TEST_ENTITIES)("$name generated roundtrip (interface shape)", (entity) => {
   it("flattenFake → mapping code → xmllint", { timeout: 60_000 }, () => {
-    const shapeFn = evalMapping(entity.name);
+    const shapeFn = evalMapping(netexLibrary, entity.name);
     const raw = fake(netexLibrary, entity.name);
     const flat = flattenFake(netexLibrary, entity.name, raw);
     const xmlShape = shapeFn(flat);
-    const xml = buildXml(entity.name, xmlShape);
-    const full = wrapInPublicationDelivery(entity, xml);
-    const { valid, stderr } = validateWithXmllint(full);
-    if (valid) return;
-    const errors = nonKeyrefErrors(stderr);
-    expect(errors, `xmllint errors:\n${errors.join("\n")}`).toEqual([]);
+    expectXsdValid(entity, buildXml(entity.name, xmlShape));
   });
 });
 
 // ── Group D: collapsed roundtrip (schema shape) ────────────────────────────
 
-const COLLAPSE_BOTH: CollapseOpts = { collapseRefs: true, collapseCollections: true };
-
-function evalCollapsedMapping(name: string, excl?: Set<string>): ShapeFn {
-  const allProps = flattenAllOf(netexLibrary, name);
-  const code = makeInlineCodeBlock(netexLibrary, name, {
-    html: false,
-    typed: false,
-    excludeProps: excl,
-    props: allProps,
-    collapse: COLLAPSE_BOTH,
-  });
-  const fnName = lcFirst(name) + "ToXmlShape";
-  return new Function(code.replace(/^export /m, "") + `\nreturn ${fnName};`)() as ShapeFn;
-}
-
 describe.each(TEST_ENTITIES)("$name collapsed roundtrip (schema shape)", (entity) => {
   it("collapsed mapping code produces XSD-valid XML", { timeout: 60_000 }, () => {
-    const shapeFn = evalCollapsedMapping(entity.name);
+    const shapeFn = evalMapping(netexLibrary, entity.name, { collapse: COLLAPSE_BOTH });
     const mock = fake(netexLibrary, entity.name);
     const flat = flattenFake(netexLibrary, entity.name, mock, { collapse: COLLAPSE_BOTH });
     const xmlShape = shapeFn(flat);
-    const xml = buildXml(entity.name, xmlShape);
-    const full = wrapInPublicationDelivery(entity, xml);
-    const { valid, stderr } = validateWithXmllint(full);
-    if (valid) return;
-    const errors = nonKeyrefErrors(stderr);
-    expect(errors, `xmllint errors:\n${errors.join("\n")}`).toEqual([]);
+    expectXsdValid(entity, buildXml(entity.name, xmlShape));
   });
 });
 
@@ -194,38 +140,32 @@ describe.each(TEST_ENTITIES)("$name collapsed roundtrip (schema shape)", (entity
 
 describe.each(TEST_ENTITIES)("$name collapsed roundtrip (interface shape)", (entity) => {
   it("flattenFake(collapse) → collapsed mapping → xmllint", { timeout: 60_000 }, () => {
-    const shapeFn = evalCollapsedMapping(entity.name);
+    const shapeFn = evalMapping(netexLibrary, entity.name, { collapse: COLLAPSE_BOTH });
     const raw = fake(netexLibrary, entity.name);
     const flat = flattenFake(netexLibrary, entity.name, raw, { collapse: COLLAPSE_BOTH });
     const xmlShape = shapeFn(flat);
-    const xml = buildXml(entity.name, xmlShape);
-    const full = wrapInPublicationDelivery(entity, xml);
-    const { valid, stderr } = validateWithXmllint(full);
-    if (valid) return;
-    const errors = nonKeyrefErrors(stderr);
-    expect(errors, `xmllint errors:\n${errors.join("\n")}`).toEqual([]);
+    expectXsdValid(entity, buildXml(entity.name, xmlShape));
   });
 });
 
-// ── Group F: collapsed-collection roundtrip, 2 items per collection (red until #49) ──
-// Fails today: fake() fills _RelStructure collections with [], so collapsed collections come out empty.
+// ── Collapsed-collection roundtrip: fill multi, 2 items per collection (#53) ──
 
 // collapseCollections alone only overrides collection-role props
 const collapsedCollections = (name: string): string[] =>
   [...buildTypeOverrides(netexLibrary, name, { collapseCollections: true }).keys()];
 
-describe.each(TEST_ENTITIES)("$name collapsed-collection roundtrip (2 items each, known red until #49)", (entity) => {
-  it("flattenFake keeps 2 items per collapsed collection; mapping → xmllint", { timeout: 60_000 }, () => {
-    const shapeFn = evalCollapsedMapping(entity.name);
+describe.each(TEST_ENTITIES)("$name collapsed-collection roundtrip (fill multi, 2 items per collection)", (entity) => {
+  it("flattenFake and the collapsed mapping keep 2 items per collection; XSD-valid", { timeout: 60_000 }, () => {
+    const shapeFn = evalMapping(netexLibrary, entity.name, { collapse: COLLAPSE_BOTH });
     const raw = fake(netexLibrary, entity.name, { fill: "multi" });
     const flat = flattenFake(netexLibrary, entity.name, raw, { collapse: COLLAPSE_BOTH });
+    const xmlShape = shapeFn(flat);
     for (const k of collapsedCollections(entity.name)) {
       expect(flat[k], `${entity.name}.${k}`).toHaveLength(2);
+      // the mapping must not drop items: one repeated child element, 2 occurrences
+      const children = Object.values((xmlShape[k] ?? {}) as object).filter(Array.isArray);
+      expect(children.map((c) => c.length), `${entity.name}.${k} in mapped XML shape`).toEqual([2]);
     }
-    const xml = buildXml(entity.name, shapeFn(flat));
-    const { valid, stderr } = validateWithXmllint(wrapInPublicationDelivery(entity, xml));
-    if (valid) return;
-    const errors = nonKeyrefErrors(stderr);
-    expect(errors, `xmllint errors:\n${errors.join("\n")}`).toEqual([]);
+    expectXsdValid(entity, buildXml(entity.name, xmlShape));
   });
 });
