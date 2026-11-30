@@ -21,6 +21,13 @@ export const prop = (lib: NetexLibrary, def: string, name: string): Def | undefi
   flattenAllOf(lib, def).find((p) => p.prop[0] === name)?.schema;
 
 /**
+ * A `$ref` schema to a definition, for mock libraries.
+ * @param {string} name Definition name.
+ * @returns {Def} `{ $ref: "#/definitions/<name>" }`.
+ */
+export const ref = (name: string): Def => ({ $ref: `#/definitions/${name}` });
+
+/**
  * The def plus its allOf entries: every schema object that can hold own `properties`/`x-netex-*` stamps.
  * @param {Def} def A definition.
  * @returns {Def[]} `[def, ...def.allOf]`.

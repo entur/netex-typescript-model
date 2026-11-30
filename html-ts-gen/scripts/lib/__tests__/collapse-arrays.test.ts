@@ -1,12 +1,9 @@
 /** #53 L2 step 1: `--collapse-collections` keeps occurrence-array children as arrays. */
 import { describe, it, expect } from "vitest";
 import { buildTypeOverrides, collapseColl, collapseCollAsRef } from "../collapse.js";
-import { defRole, refTarget } from "../classify.js";
-import { flattenAllOf } from "../schema-nav.js";
 import type { NetexLibrary } from "../types.js";
-import { loadNetexLibrary } from "./test-helpers.js";
+import { loadNetexLibrary, ref } from "./test-helpers.js";
 
-const ref = (n: string) => ({ $ref: `#/definitions/${n}` });
 const arr = (n: string) => ({ type: "array", items: ref(n) });
 
 const mock: NetexLibrary = {
@@ -78,15 +75,8 @@ describe("collapse-collections with array children (mock)", () => {
 describe("collapse-collections with array children (real schema)", () => {
   const lib = loadNetexLibrary();
 
-  /** Overrides on collection-role props only. */
-  const collOverrides = (name: string): Map<string, string> => {
-    const all = buildTypeOverrides(lib, name, { collapseRefs: true, collapseCollections: true });
-    return new Map(
-      flattenAllOf(lib, name)
-        .filter((p) => defRole(lib[refTarget(p.schema) ?? ""]) === "collection" && all.has(p.prop[1]))
-        .map((p) => [p.prop[1], all.get(p.prop[1])!]),
-    );
-  };
+  // collapseCollections alone only overrides collection-role props
+  const collOverrides = (name: string) => buildTypeOverrides(lib, name, { collapseCollections: true });
 
   it.each(["DeckPlan", "Vehicle", "VehicleType", "Deck"])("%s: every collapsed collection is an array", (name) => {
     const ov = collOverrides(name);

@@ -2,9 +2,9 @@
 import { describe, it, expect } from "vitest";
 import { generateInterface } from "../codegens.js";
 import type { NetexLibrary } from "../types.js";
-import { loadNetexLibrary } from "./test-helpers.js";
+import { loadNetexLibrary, ref } from "./test-helpers.js";
 
-const ref = (n: string) => ({ $ref: `#/definitions/${n}` });
+const lib = loadNetexLibrary();
 const plain = (lib: NetexLibrary, name: string, extra?: object) =>
   generateInterface(lib, name, { html: false, ...extra }).text;
 const escRe = (s: string) => s.replace(/[$.*+?()[\]{}|^\\]/g, "\\$&");
@@ -59,11 +59,11 @@ const mock: NetexLibrary = {
 describe("generateInterface strictRequired (mock)", () => {
   const strict = plain(mock, "Thing", { strictRequired: true });
 
-  it.each([["$id"], ["Code"], ["Name"]])("required %s has no ?", (p) => {
+  it.each(["$id", "Code", "Name"])("required %s has no ?", (p) => {
     expect(strict).toMatch(new RegExp(`^\\s*${escRe(p)}: `, "m"));
   });
 
-  it.each([["$version"], ["Note"], ["Tags"]])("optional %s keeps ?", (p) => {
+  it.each(["$version", "Note", "Tags"])("optional %s keeps ?", (p) => {
     expect(strict).toMatch(new RegExp(`^\\s*${escRe(p)}\\?: `, "m"));
   });
 
@@ -73,8 +73,6 @@ describe("generateInterface strictRequired (mock)", () => {
 });
 
 describe("generateInterface strictRequired (real schema)", () => {
-  const lib = loadNetexLibrary();
-
   it.each([
     ["DeckPlan", "$id: string;"],
     ["VehicleType", "$id: string;"],
@@ -111,8 +109,6 @@ describe("generateInterface @minItems/@maxItems (mock)", () => {
 });
 
 describe("generateInterface @minItems/@maxItems (real schema)", () => {
-  const lib = loadNetexLibrary();
-
   it("OperatingPeriod_VersionStructure.Season: @maxItems 5 only", () => {
     const doc = docAbove(plain(lib, "OperatingPeriod_VersionStructure"), "Season");
     expect(doc).toContain("@maxItems 5");

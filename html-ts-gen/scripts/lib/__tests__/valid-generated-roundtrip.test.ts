@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeAll } from "vitest";
 import { type CollapseOpts, buildTypeOverrides } from "../collapse.js";
-import { defRole, refTarget } from "../classify.js";
+import { defRole } from "../classify.js";
 import { fake, flattenFake, buildXml } from "../data-faker.js";
 import { makeInlineCodeBlock } from "../to-xml-shape.js";
 import { flattenAllOf, buildExclSet } from "../schema-nav.js";
@@ -209,13 +209,9 @@ describe.each(TEST_ENTITIES)("$name collapsed roundtrip (interface shape)", (ent
 
 // ── Group F: collapsed collections carry 2 items (#53 L2) ──────────────────
 
-/** Canonical names of props whose collection-role ref gets a collapse override. */
-const collapsedCollections = (name: string): string[] => {
-  const overrides = buildTypeOverrides(netexLibrary, name, COLLAPSE_BOTH);
-  return flattenAllOf(netexLibrary, name)
-    .filter((p) => overrides.has(p.prop[1]) && defRole(netexLibrary[refTarget(p.schema) ?? ""]) === "collection")
-    .map((p) => p.prop[1]);
-};
+// collapseCollections alone only overrides collection-role props
+const collapsedCollections = (name: string): string[] =>
+  [...buildTypeOverrides(netexLibrary, name, { collapseCollections: true }).keys()];
 
 describe.each(TEST_ENTITIES)("$name collapsed roundtrip, fill: multi", (entity) => {
   it("flattenFake keeps 2 items per collapsed collection; mapping → xmllint", { timeout: 60_000 }, () => {

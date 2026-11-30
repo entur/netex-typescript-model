@@ -30,7 +30,7 @@ jobs:
           cache: npm
           cache-dependency-path: html-ts-gen/package-lock.json
 
-      - run: sudo apt-get install -y libxml2-utils
+      - run: sudo apt-get update && sudo apt-get install -y libxml2-utils
 
       - name: Download XSDs
         working-directory: json-schema

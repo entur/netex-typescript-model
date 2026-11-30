@@ -3,9 +3,7 @@ import { describe, it, expect } from "vitest";
 import { generateInterface } from "../codegens.js";
 import { makeInlineCodeBlock, makeInlinedToXmlShape } from "../to-xml-shape.js";
 import type { NetexLibrary } from "../types.js";
-import { loadNetexLibrary } from "./test-helpers.js";
-
-const ref = (n: string) => ({ $ref: `#/definitions/${n}` });
+import { loadNetexLibrary, ref } from "./test-helpers.js";
 
 const mock: NetexLibrary = {
   Leaf: {
@@ -35,13 +33,15 @@ const fnParams = (code: string, fn: string): string =>
 // ── (a) leaf children take no reshapeComplex ─────────────────────────────────
 
 describe("reshapeComplex param on leaf children", () => {
+  const childOpts = { callbackAsParam: true, callbackName: "reshapeComplex", typed: true, includeHelpers: false };
+
   it("makeInlinedToXmlShape omits the callback param for a leaf", () => {
-    const code = makeInlinedToXmlShape(mock, "Leaf", { callbackAsParam: true, callbackName: "reshapeComplex", typed: true, includeHelpers: false });
+    const code = makeInlinedToXmlShape(mock, "Leaf", childOpts);
     expect(fnParams(code, "leafToXmlShape")).not.toContain("reshapeComplex");
   });
 
   it("makeInlinedToXmlShape keeps the callback param when an entry recurses", () => {
-    const code = makeInlinedToXmlShape(mock, "Branch", { callbackAsParam: true, callbackName: "reshapeComplex", typed: true, includeHelpers: false });
+    const code = makeInlinedToXmlShape(mock, "Branch", childOpts);
     expect(fnParams(code, "branchToXmlShape")).toContain("reshapeComplex");
   });
 

@@ -1,70 +1,76 @@
 /** #53 L2: ts-gen CLI output — collapsed arrays, --strict-required (#18), strict-lint clean (#42). */
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
-import { spawnSync } from "node:child_process";
+import { execFile } from "node:child_process";
 import { mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import ts from "typescript";
 
 const PKG_DIR = resolve(import.meta.dirname, "../..");
+const BIN = join(PKG_DIR, "node_modules/.bin");
 const TARGETS = ["Vehicle", "VehicleType", "DeckPlan"];
 const COLLAPSE = ["--collapse-refs", "--collapse-collections"];
 const STRICT_LINT = [
   "--noEmit", "--strict", "--noUnusedLocals", "--noUnusedParameters", "--skipLibCheck", "--target", "ES2022",
 ];
-const TSC = join(PKG_DIR, "node_modules/.bin/tsc");
-const TIMEOUT = 300_000;
+const TIMEOUT = 300_000, MAX_BUFFER = 64 * 1024 * 1024;
 
-interface Run { dir: string; ok: boolean; out: string }
+type Sh = { ok: boolean; out: string };
+type Run = Sh & { dir: string; lint: Sh };
 
 /**
- * Run a command and capture its result.
- * @param {string} cmd Executable.
+ * Run a command without blocking, so independent runs overlap.
+ * @param {string} cmd Executable path.
  * @param {string[]} args Arguments.
- * @param {string} [cwd] Working directory (default: html-ts-gen).
- * @returns {{ ok: boolean; out: string }} Exit success and combined output.
+ * @param {string} cwd Working directory.
+ * @returns {Promise<Sh>} Exit success and combined output.
  */
-function sh(cmd: string, args: string[], cwd = PKG_DIR): { ok: boolean; out: string } {
-  const r = spawnSync(cmd, args, { cwd, encoding: "utf-8" });
-  return { ok: r.status === 0, out: `${r.stdout}${r.stderr}` };
-}
+const sh = (cmd: string, args: string[], cwd: string): Promise<Sh> =>
+  new Promise((res) =>
+    execFile(cmd, args, { cwd, maxBuffer: MAX_BUFFER }, (err, stdout, stderr) => res({ ok: !err, out: `${stdout}${stderr}` })),
+  );
 
 /**
- * Run ts-gen for TARGETS into a fresh temp dir (ts-gen itself type-checks each file with `--strict`).
+ * Run ts-gen for TARGETS into a fresh temp dir (ts-gen type-checks each file with `--strict`),
+ * then tsc the output with the strict-lint flags.
  * @param {string[]} flags Extra ts-gen flags.
- * @returns {Run} Output dir, exit success and output.
+ * @returns {Promise<Run>} Output dir, ts-gen result and strict-lint result.
  */
-function tsGen(flags: string[]): Run {
+async function tsGen(flags: string[]): Promise<Run> {
   const dir = mkdtempSync(join(tmpdir(), "ts-gen-"));
-  return { dir, ...sh("npx", ["tsx", "scripts/ts-gen.ts", "--dest-dir", dir, ...flags, ...TARGETS]) };
+  const gen = await sh(join(BIN, "tsx"), ["scripts/ts-gen.ts", "--dest-dir", dir, ...flags, ...TARGETS], PKG_DIR);
+  const lint = gen.ok ? await sh(join(BIN, "tsc"), [...STRICT_LINT, ...readdirSync(dir)], dir) : gen;
+  return { dir, ...gen, lint };
 }
 
-/** Source with comments and string literals blanked, so `any` matches only in type positions. */
-const codeOnly = (src: string): string =>
-  src
-    .replace(/\/\*[\s\S]*?\*\//g, "")
-    .replace(/\/\/.*$/gm, "")
-    .replace(/"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'/g, '""');
+/** Line numbers of `any` keywords (type positions only; comments and strings never match). */
+const anyLines = (path: string): number[] => {
+  const src = ts.createSourceFile(path, readFileSync(path, "utf-8"), ts.ScriptTarget.ES2022, true);
+  const hits: number[] = [];
+  const visit = (n: ts.Node): void => {
+    if (n.kind === ts.SyntaxKind.AnyKeyword) hits.push(src.getLineAndCharacterOfPosition(n.getStart()).line + 1);
+    n.forEachChild(visit);
+  };
+  visit(src);
+  return hits;
+};
 
 /** Body of `export interface <name> { ... }`, or "" if absent. */
 const interfaceBody = (src: string, name: string): string =>
   src.match(new RegExp(`export interface ${name} \\{\\n([\\s\\S]*?)\\n\\}`))?.[1] ?? "";
 
-const runs: Run[] = [];
-afterAll(() => runs.forEach((r) => rmSync(r.dir, { recursive: true, force: true })));
+// Started at collection so the three ts-gen runs overlap
+const pending = { plain: tsGen([]), collapsed: tsGen(COLLAPSE), strict: tsGen(["--strict-required"]) };
+afterAll(async () => {
+  for (const r of await Promise.all(Object.values(pending))) rmSync(r.dir, { recursive: true, force: true });
+});
 
-describe.each([
-  { variant: "plain", flags: [] as string[] },
-  { variant: "collapsed", flags: COLLAPSE },
-])("ts-gen $variant", ({ variant, flags }) => {
+describe.each([{ variant: "plain" as const }, { variant: "collapsed" as const }])("ts-gen $variant", ({ variant }) => {
   let run: Run;
-  let lint = { ok: false, out: "" };
   const files = TARGETS.flatMap((t) => [`${t}.ts`, `${t}-mapping.ts`]);
 
-  beforeAll(() => {
-    run = tsGen(flags);
-    runs.push(run);
-    // tsc binary by path: `npx tsc` from the temp dir would not resolve the local typescript
-    lint = run.ok ? sh(TSC, [...STRICT_LINT, ...readdirSync(run.dir)], run.dir) : { ok: false, out: run.out };
+  beforeAll(async () => {
+    run = await pending[variant];
   }, TIMEOUT);
 
   it("generates and type-checks", () => {
@@ -72,18 +78,15 @@ describe.each([
   });
 
   it("strict-lint tsc passes", () => {
-    expect(lint.ok, lint.out).toBe(true);
+    expect(run.lint.ok, run.lint.out).toBe(true);
   });
 
   it.each(files)("%s compiles with --noUnusedLocals --noUnusedParameters", (f) => {
-    expect(lint.out.split("\n").filter((l) => l.startsWith(`${f}(`))).toEqual([]);
+    expect(run.lint.out.split("\n").filter((l) => l.startsWith(`${f}(`))).toEqual([]);
   });
 
   it.each(TARGETS)("%s.ts has no `any` type", (t) => {
-    const hits = codeOnly(readFileSync(join(run.dir, `${t}.ts`), "utf-8"))
-      .split("\n")
-      .filter((l) => /(?<![\w$])any(?![\w$])/.test(l));
-    expect(hits).toEqual([]);
+    expect(anyLines(join(run.dir, `${t}.ts`))).toEqual([]);
   });
 
   it.runIf(variant === "collapsed")("Deck.deckSpaces is an array", () => {
@@ -96,9 +99,8 @@ describe("ts-gen --strict-required", () => {
   let run: Run;
   const read = (f: string) => readFileSync(join(run.dir, f), "utf-8");
 
-  beforeAll(() => {
-    run = tsGen(["--strict-required"]);
-    runs.push(run);
+  beforeAll(async () => {
+    run = await pending.strict;
   }, TIMEOUT);
 
   it("generates and type-checks", () => {
