@@ -12,7 +12,7 @@ import type { CollapseOpts } from "./collapse.js";
 import { buildTypeOverrides, resolveCollVerStruct, resolveCollRefVerStruct } from "./collapse.js";
 import type { RemapTarget } from "./dep-graph.js";
 import { defRole } from "./classify.js";
-import { flattenAllOf, ESSENTIAL_OMNI_PROPS, OMNIPRESENT_DEFS } from "./schema-nav.js";
+import { flattenAllOf, collectRequired, ESSENTIAL_OMNI_PROPS, OMNIPRESENT_DEFS } from "./schema-nav.js";
 import { resolveDefType, resolvePropertyType, resolveAtom } from "./type-res.js";
 import { collectDependencyTree } from "./dep-graph.js";
 
@@ -141,6 +141,8 @@ export interface InterfaceOpts {
   excludeProps?: Set<string>;
   /** Pre-resolved type overrides: canonName → typeStr. Bypasses resolvePropertyType for listed props. */
   typeOverrides?: Map<string, string>;
+  /** Emit properties the schema requires (incl. attribute use="required") without `?` (default: false). */
+  strictRequired?: boolean;
 }
 
 export interface TypeAliasOpts {
@@ -265,6 +267,7 @@ export function generateInterface(
   const excludeCb = html && (opts?.excludeCheckboxes ?? false);
   const omniCollapse = excludeCb && (opts?.omniCollapse ?? false);
   const e = escFn(html);
+  const required = opts?.strictRequired ? collectRequired(netexLibrary, name) : new Set<string>();
 
   let flat = opts?.preProps || flattenAllOf(netexLibrary, name);
   if (opts?.excludeProps) {
@@ -353,16 +356,24 @@ export function generateInterface(
     const typeStr = override
       ? (html ? '<span class="if-prim">' + e(override) + "</span>" : override)
       : renderTypeStr(netexLibrary, resolved, html, name);
-    if (p.schema["x-netex-deprecated"]) {
-      lines.push(html ? '  <span class="if-deprecated">/** @deprecated */</span>' : "  /** @deprecated */");
+    const tags = [
+      ...(p.schema["x-netex-deprecated"] ? ["@deprecated"] : []),
+      ...(typeof p.schema.minItems === "number" ? [`@minItems ${p.schema.minItems}`] : []),
+      ...(typeof p.schema.maxItems === "number" ? [`@maxItems ${p.schema.maxItems}`] : []),
+    ];
+    if (tags.length > 0) {
+      const doc = `/** ${tags.join(" ")} */`;
+      const cls = p.schema["x-netex-deprecated"] ? "if-deprecated" : "if-cmt";
+      lines.push(html ? `  <span class="${cls}">${doc}</span>` : "  " + doc);
     }
+    const opt = required.has(p.prop[0]) ? "" : "?";
     if (html) {
       let viaAttr = "";
       if (metaComments && resolved.via && resolved.via.length > 0) {
         viaAttr = ' data-via="' + encodeURIComponent(JSON.stringify(resolved.via)) + '"';
       }
       const propHtml =
-        '  <span class="if-prop"' + viaAttr + ">" + e(p.prop[1]) + "</span>?: " + typeStr + ";";
+        '  <span class="if-prop"' + viaAttr + ">" + e(p.prop[1]) + "</span>" + opt + ": " + typeStr + ";";
       if (excludeCb) {
         if (ESSENTIAL_OMNI_PROPS.has(p.prop[1])) {
           lines.push('<span class="if-line"><span class="excl-spacer"></span>' + propHtml + "</span>");
@@ -375,7 +386,7 @@ export function generateInterface(
         lines.push(propHtml);
       }
     } else {
-      lines.push("  " + p.prop[1] + "?: " + typeStr + ";");
+      lines.push("  " + p.prop[1] + opt + ": " + typeStr + ";");
     }
   }
 
@@ -434,7 +445,7 @@ function collectFixedEnumTargets(netexLibrary: NetexLibrary): Set<string> {
 export function generateSubTypesBlock(
   netexLibrary: NetexLibrary,
   name: string,
-  opts?: { html?: boolean; excludedMembers?: Set<string>; excludeProps?: Set<string>; collapse?: CollapseOpts },
+  opts?: { html?: boolean; excludedMembers?: Set<string>; excludeProps?: Set<string>; collapse?: CollapseOpts; strictRequired?: boolean },
 ): string {
   const html = opts?.html ?? false;
   const collapse = opts?.collapse;
@@ -482,7 +493,7 @@ export function generateSubTypesBlock(
       }
       const props = propsCache.get(n)!;
       const overrides = collapse ? buildTypeOverrides(netexLibrary, n, collapse, props) : undefined;
-      return generateInterface(netexLibrary, n, { html, metaComments: false, excludeProps: excl, typeOverrides: overrides, preProps: props }).text;
+      return generateInterface(netexLibrary, n, { html, metaComments: false, excludeProps: excl, typeOverrides: overrides, preProps: props, strictRequired: opts?.strictRequired }).text;
     })
     .join("\n\n");
 }

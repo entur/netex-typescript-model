@@ -121,7 +121,8 @@ netex-ts-gen [flags] <Entity> [Entity ...]
 | `--exclude <a,b,...>`      | (none)      | Comma-separated list of property names to strip                      |
 | `--suffix <s>`             | `""`        | Append to output filenames (`Vehicle.ts` → `Vehicle-hathor.ts`)      |
 | `--collapse-refs`          | `false`     | Replace `VersionOfObjectRefStructure` with `Ref<'Entity'>` / `SimpleRef` |
-| `--collapse-collections`   | `false`     | Replace single-child `_RelStructure` wrappers with the child entity type |
+| `--collapse-collections`   | `false`     | Replace single-child `_RelStructure` wrappers with the child entity type (`T[]` when the child repeats) |
+| `--strict-required`        | `false`     | Emit schema-required properties (incl. `use="required"` attributes such as `$id`) without `?` |
 
 Entity names are case-sensitive and must match definitions in the schema (e.g. `VehicleType`, not `vehicleType`). Unknown targets are skipped with a warning. Each output file is type-checked with `tsc --strict --skipLibCheck` automatically; exit code is 0 if all targets pass, 1 otherwise.
 
