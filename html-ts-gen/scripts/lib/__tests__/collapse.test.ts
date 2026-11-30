@@ -3,6 +3,8 @@ import { collapseRef, collapseColl, collapseCollAsRef, resolveCollVerStruct, res
 import { loadNetexLibrary } from "./test-helpers.js";
 
 const lib = loadNetexLibrary();
+// Scalar or array; the array/scalar split is pinned in collapse-arrays.test.ts
+const REF_TYPE = /^(Ref<'.+'>|SimpleRef)(\[\])?$/;
 
 // ── collapseRef ────────────────────────────────────────────────────────────
 
@@ -135,7 +137,7 @@ describe("collapseCollAsRef", () => {
       const schema = { $ref: `#/definitions/${cn}` };
       const ccRef = collapseCollAsRef(lib, "test", schema);
       if (ccRef) {
-        expect(ccRef.typeStr).toMatch(/^(Ref<'.+'>|SimpleRef)(\[\])?$/);
+        expect(ccRef.typeStr).toMatch(REF_TYPE);
         expect(ccRef.refChildKey).toMatch(/Ref$/);
         found = true;
         break;
@@ -160,7 +162,7 @@ describe("resolveCollRefVerStruct", () => {
     for (const cn of collNames) {
       const r = resolveCollRefVerStruct(lib, cn);
       if (r) {
-        expect(r.typeStr).toMatch(/^(Ref<'.+'>|SimpleRef)(\[\])?$/);
+        expect(r.typeStr).toMatch(REF_TYPE);
         expect(r.refChildKey).toMatch(/Ref$/);
         found = true;
         break;
@@ -203,7 +205,7 @@ describe("buildTypeOverrides", () => {
     const overrides = buildTypeOverrides(lib, "VehicleType", { collapseRefs: true });
     // VehicleType has BrandingRef which should collapse
     if (overrides.has("BrandingRef")) {
-      expect(overrides.get("BrandingRef")).toMatch(/^(Ref<'.+'>|SimpleRef)(\[\])?$/);
+      expect(overrides.get("BrandingRef")).toMatch(/^(Ref<'.+'>|SimpleRef)$/);
     }
     // Non-ref props should NOT be in the map
     expect(overrides.has("Name")).toBeFalsy();
@@ -217,7 +219,7 @@ describe("buildTypeOverrides", () => {
       expect(v).not.toContain("_RelStructure");
     }
     // Ref+Entity collections should produce Ref<> types
-    const refOverrides = [...overrides.values()].filter((v) => v.startsWith("Ref<") || v === "SimpleRef");
+    const refOverrides = [...overrides.values()].filter((v) => REF_TYPE.test(v));
     expect(refOverrides.length).toBeGreaterThan(0);
   });
 });
