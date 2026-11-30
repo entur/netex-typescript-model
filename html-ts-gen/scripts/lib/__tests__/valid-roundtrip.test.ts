@@ -7,9 +7,7 @@ import {
   warmupXmllint,
   CORE,
   EXTENSIVE,
-  wrapInPublicationDelivery,
-  validateWithXmllint,
-  nonKeyrefErrors,
+  expectXsdValid,
 } from "./test-helpers.js";
 
 requireXsd();
@@ -26,15 +24,13 @@ beforeAll(() => warmupXmllint(), 60_000);
 
 // ── Tests ────────────────────────────────────────────────────────────────────
 
+// undefined = default fill; "required"/"multi" (#57) catch missing `required` and lost repetition.
+const FILLS = [undefined, "required", "multi"] as const;
+
 describe.each(TEST_ENTITIES)("$name (role: $role)", (entity) => {
-  it("validates against NeTEx XSD (ignoring keyref)", { timeout: 60_000 }, () => {
-    const mock = fake(netexLibrary, entity.name);
-    const xml = serialize(netexLibrary, entity.name, mock);
-    const full = wrapInPublicationDelivery(entity, xml);
-    const { valid, stderr } = validateWithXmllint(full);
-    if (valid) return;
-    expect(stderr, `xmllint failed for ${entity.name} with unexpected output`).toContain("validity");
-    const errors = nonKeyrefErrors(stderr);
-    expect(errors, `xmllint errors for ${entity.name}:\n${errors.join("\n")}`).toEqual([]);
+  it.each(FILLS)("validates against NeTEx XSD (ignoring keyref, no abstract heads), fill: %s", { timeout: 60_000 }, (fill) => {
+    // PublicationDelivery's *_AnyVersionedKey xsd:keys need @version, which the entity type leaves optional
+    const mock = { ...fake(netexLibrary, entity.name, { fill }), $version: "1" };
+    expectXsdValid(entity, serialize(netexLibrary, entity.name, mock));
   });
 });

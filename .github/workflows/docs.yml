@@ -43,6 +43,9 @@ jobs:
       - name: Build base assembly
         run: make all ASSEMBLY=base
 
+      - name: Converter tests
+        run: make test-converter
+
       - uses: actions/upload-artifact@v4
         with:
           name: assembly-base

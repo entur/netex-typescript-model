@@ -267,7 +267,7 @@ describe("VehicleType — deep entity scenario (Interface tab)", () => {
     const ext = props.find((p) => p.prop[1] === "Extensions");
     expect(ext).toBeDefined();
     const result = resolvePropertyType(lib, ext!.schema);
-    expect(result.ts).toBe("any");
+    expect(result.ts).toBe("unknown");
     expect(result.complex).toBe(false);
     expect(result.via!.length).toBeGreaterThanOrEqual(1);
     expect(result.via![result.via!.length - 1]).toEqual({

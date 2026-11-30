@@ -1,6 +1,6 @@
 /** Schema navigation: inheritance walking, property flattening, inlining. */
 
-import type { Def, NetexLibrary, FlatProperty, InheritanceNode } from "./types.js";
+import type { ChoiceGroup, Def, NetexLibrary, FlatProperty, InheritanceNode } from "./types.js";
 import { deref, canonicalPropName } from "./util.js";
 import { resolveType } from "./classify.js";
 
@@ -85,33 +85,41 @@ export function flattenAllOf(
   return opts?.excludeOmni ? results.filter((r) => !OMNIPRESENT_DEFS.has(r.origin)) : results;
 }
 
+/**
+ * Schema objects along the `$ref`/`allOf` inheritance chain, base first: each allOf entry
+ * (after its `$ref` parent) and then the def itself. A bare `$ref` alias contributes only its target.
+ */
+function chainSchemas(netexLibrary: NetexLibrary, name: string): Def[] {
+  const visited = new Set<string>();
+  const walk = (n: string): Def[] => {
+    if (visited.has(n)) return [];
+    visited.add(n);
+    const def = netexLibrary[n];
+    if (!def) return [];
+    if (def.$ref) return walk(deref(def.$ref));
+    const fromAllOf = (def.allOf ?? []).flatMap((e: Def) => [...(e.$ref ? walk(deref(e.$ref)) : []), e]);
+    return [...fromAllOf, def];
+  };
+  return walk(name);
+}
+
+/**
+ * Collect `x-netex-choice-groups` along the inheritance chain, base first.
+ * @param {NetexLibrary} netexLibrary JSON Schema definitions.
+ * @param {string} name Definition name.
+ * @returns {ChoiceGroup[]} Groups in stamped order (innermost choice first within one schema object).
+ */
+export function collectChoiceGroups(netexLibrary: NetexLibrary, name: string): ChoiceGroup[] {
+  return chainSchemas(netexLibrary, name).flatMap((s) => s["x-netex-choice-groups"] ?? []);
+}
+
 /** Collect all required property names from the inheritance chain. */
 export function collectRequired(
   netexLibrary: NetexLibrary,
   name: string,
   opts?: { excludeOmni?: boolean },
 ): Set<string> {
-  const req = new Set<string>();
-  const visited = new Set<string>();
-
-  function walk(n: string): void {
-    if (visited.has(n)) return;
-    visited.add(n);
-    const def = netexLibrary[n];
-    if (!def) return;
-    if (def.$ref) {
-      walk(deref(def.$ref));
-      return;
-    }
-    if (def.allOf) {
-      for (const entry of def.allOf) {
-        if (entry.$ref) walk(deref(entry.$ref));
-        if (entry.required) entry.required.forEach((r: string) => req.add(r));
-      }
-    }
-    if (def.required) def.required.forEach((r: string) => req.add(r));
-  }
-  walk(name);
+  const req = new Set<string>(chainSchemas(netexLibrary, name).flatMap((s) => s.required ?? []));
   if (opts?.excludeOmni) {
     for (const omni of OMNIPRESENT_DEFS) {
       const def = netexLibrary[omni];

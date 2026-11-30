@@ -14,7 +14,9 @@ export interface CollapseOpts {
 
 export interface CollapsedRef {
   entityName: string;
-  typeStr: string; // "Ref<'Entity'>" or "SimpleRef"
+  typeStr: string; // "Ref<'Entity'>" or "SimpleRef", with "[]" when isArray
+  /** The property is an occurrence array (`type: "array"` of refs). */
+  isArray: boolean;
 }
 
 export interface CollapsedColl {
@@ -22,12 +24,15 @@ export interface CollapsedColl {
   target: string;
   /** Property name inside the RelStructure wrapper (XML child element name). */
   childKey: string;
+  /** The child is an occurrence array, so the collapsed type is `target[]`. */
+  isArray: boolean;
 }
 
 export interface CollapsedCollRef {
   entityName: string;
-  typeStr: string;      // "Ref<'Entity'>" or "SimpleRef"
+  typeStr: string;      // "Ref<'Entity'>" or "SimpleRef", with "[]" when isArray
   refChildKey: string;  // Ref property name inside the wrapper (for flattenFake)
+  isArray: boolean;     // the Ref child is an occurrence array
 }
 
 // ── Preamble ───────────────────────────────────────────────────────────────
@@ -79,11 +84,13 @@ export function collapseRef(
     }
   }
 
+  const isArray = classifySchema(propSchema).kind === "refArray";
+  const arr = isArray ? "[]" : "";
   if (typeof entity === "string") {
-    return { entityName: entity, typeStr: `Ref<'${entity}'>` };
+    return { entityName: entity, typeStr: `Ref<'${entity}'>${arr}`, isArray };
   }
   // Array result (abstract with multiple concrete entities) → untyped
-  return { entityName: "", typeStr: "SimpleRef" };
+  return { entityName: "", typeStr: `SimpleRef${arr}`, isArray };
 }
 
 // ── Collection collapse ────────────────────────────────────────────────────
@@ -118,16 +125,15 @@ export function resolveCollVerStruct(lib: NetexLibrary, collDefName: string): Co
   if (!def || defRole(def) !== "collection") return null;
 
   const props = flattenAllOf(lib, collDefName);
-  const candidates: Array<{ canon: string; target: string }> = [];
-  for (const p of props) {
+  const candidates = props.flatMap((p) => {
     const canon = p.prop[1];
-    if (canon.startsWith("$") || canon.endsWith("Ref")) continue;
+    if (canon.startsWith("$") || canon.endsWith("Ref")) return [];
     const shape = classifySchema(p.schema);
-    if (shape.kind === "ref") candidates.push({ canon, target: shape.target });
-  }
-
-  if (candidates.length !== 1) return null;
-  return { target: candidates[0].target, childKey: candidates[0].canon };
+    return shape.kind === "ref" || shape.kind === "refArray"
+      ? [{ target: shape.target, childKey: canon, isArray: shape.kind === "refArray" }]
+      : [];
+  });
+  return candidates.length === 1 ? candidates[0] : null;
 }
 
 /**
@@ -159,7 +165,7 @@ export function resolveCollRefVerStruct(lib: NetexLibrary, collDefName: string):
     if (canon.startsWith("$") || !canon.endsWith("Ref")) continue;
     if (!isRefType(p.schema)) continue;
     const cr = collapseRef(lib, canon, p.schema);
-    if (cr) return { entityName: cr.entityName, typeStr: cr.typeStr, refChildKey: canon };
+    if (cr) return { entityName: cr.entityName, typeStr: cr.typeStr, refChildKey: canon, isArray: cr.isArray };
   }
   return null;
 }
@@ -188,7 +194,7 @@ export function buildTypeOverrides(
       const ccRef = collapseCollAsRef(lib, canon, p.schema);
       if (ccRef) { overrides.set(canon, ccRef.typeStr); continue; }
       const cc = collapseColl(lib, canon, p.schema);
-      if (cc) { overrides.set(canon, cc.target); continue; }
+      if (cc) { overrides.set(canon, cc.isArray ? `${cc.target}[]` : cc.target); continue; }
     }
   }
   return overrides;

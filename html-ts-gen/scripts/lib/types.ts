@@ -61,6 +61,14 @@ export interface RefPropEntry {
   targetEntities: string[];
 }
 
+/** One non-repeating `xsd:choice`, as stamped by the converter in `x-netex-choice-groups`. */
+export interface ChoiceGroup {
+  /** Property names per alternative, in XSD order (nested choices contribute their names too). */
+  alts: string[][];
+  /** True when the choice must occur (effective minOccurs >= 1, no empty alternative). */
+  required: boolean;
+}
+
 /** A node in the BFS dependency tree returned by `collectDependencyTree`. */
 export interface DepTreeNode {
   name: string;

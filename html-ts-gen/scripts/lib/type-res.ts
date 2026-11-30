@@ -86,7 +86,7 @@ export function resolveDefType(netexLibrary: NetexLibrary, name: string, visited
         "array-of",
       );
     }
-    const itemType = itemShape.kind === "primitive" ? itemShape.type : "any";
+    const itemType = itemShape.kind === "primitive" ? itemShape.type : "unknown"; // not any: strict-lint clean (#42)
     return { ts: itemType + "[]", complex: false, via: [{ name, rule: "array-of" }] };
   }
   // Single-prop simpleContent wrappers collapse to primitive
@@ -132,7 +132,7 @@ export function resolveDefType(netexLibrary: NetexLibrary, name: string, visited
     !def.anyOf &&
     !def.enum
   ) {
-    return { ts: "any", complex: false, via: [{ name, rule: "empty-object" }] };
+    return { ts: "unknown", complex: false, via: [{ name, rule: "empty-object" }] };
   }
 
   // Complex

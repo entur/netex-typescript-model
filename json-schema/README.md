@@ -84,7 +84,22 @@ Stamped per-definition on reference-role definitions. Records the target element
 
 ### `x-netex-choice` (string[], per-property)
 
-Stamped per-property (not per-definition). Set on properties that originate from an `xsd:choice` group. Contains the names of sibling properties from the same choice group. Used by the data faker to emit only the first alternative from each choice group rather than all properties simultaneously.
+Stamped per-property (not per-definition). Set on properties that originate from a non-repeating `xsd:choice` with two or more non-empty alternatives. Contains the names of all properties across that choice's alternatives. A repeating choice (`maxOccurs > 1`, own or inherited) gets no stamp, because its alternatives interleave. Kept for existing readers; prefer `x-netex-choice-groups`, which keeps alternatives apart.
+
+### `x-netex-choice-groups` (object[])
+
+Stamped on the schema object that holds `properties` (the definition itself, or its `allOf` extension entry). One entry per choice that also gets `x-netex-choice`: `{ alts: string[][], required: boolean }`. Each `alts` item lists the property names one alternative emits, so `choice > sequence(B, C)` gives `["B", "C"]` as a single alternative. A nested choice adds its names to the enclosing alternative and also emits its own entry; entries are ordered innermost first. `required` is true when the choice must occur (effective `minOccurs >= 1`) and no alternative is empty.
+
+### Occurrence bounds (`required`, `minItems`, `maxItems`)
+
+`minOccurs`/`maxOccurs` multiply down the particle tree (element × enclosing sequence/choice/group; `unbounded` = ∞; `maxOccurs="0"` drops the particle).
+
+- **Array:** effective max > 1, including repetition declared only on an enclosing `choice`, `sequence` or `group ref`.
+- **`maxItems`:** effective max when finite.
+- **`minItems`:** the count once the property is present: the product of `max(minOccurs, 1)`, restarting at 1 inside an alternative of a multi-alternative choice. Emitted when > 1. A multi-alternative choice's own `minOccurs > 1` spans its alternatives (e.g. GML `LineStringType`: `<choice minOccurs="2" maxOccurs="unbounded">pos | pointProperty</choice>`) and can't be expressed per property, so it is dropped.
+- **`required`:** effective min ≥ 1, where each alternative of a multi-alternative choice counts as 0. Elements under an optional `sequence`/`group ref` are not required.
+- **Attributes:** `use="required"` adds the name to `required` on every path: plain complexType, complexContent extension and restriction, simpleContent extension, and inlined attribute groups. simpleContent restrictions are not read (their `use="required"` restates the base, e.g. every `*RefStructure` re-declaring `ref`).
+- **complexContent restriction:** emitted as `allOf: [baseRef, { required }]` with what the restriction body requires (e.g. an entity's `id use="required"`); its particles are not re-emitted as properties. Without required names it stays a bare `$ref`.
 
 ### `x-netex-deprecated` (boolean, per-property)
 
@@ -92,4 +107,4 @@ Stamped per-property by `annotateDeprecated()`. Set to `true` on properties whos
 
 ### `x-netex-collapsed` (number)
 
-Top-level schema annotation (not per-definition). Set by `collapseTransparent()` when invoked via the `--collapse` CLI flag. Records the total number of transparent wrapper definitions inlined during collapse. Only applies to sub-graph outputs.
+Top-level schema annotation (not per-definition). Set by `collapseTransparent()` when invoked via the `--collapse` CLI flag. Records how many definitions absorbed a transparent target during collapse; each lists what it absorbed (a whole alias chain, in order) in `x-netex-reduced`. Only applies to sub-graph outputs.
