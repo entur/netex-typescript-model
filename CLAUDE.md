@@ -8,6 +8,8 @@ The project has two sub-directories:
 - **`html-ts-gen/`** — Node.js/TypeScript pipeline (HTML schema viewer, on-demand codegen CLI, tests)
 - **`json-schema/`** — GraalVM JavaScript pipeline (Maven, Java DOM — the primary XSD → JSON Schema converter)
 
+**Languages:** scripts and code committed to this repo stay in TypeScript/JavaScript (Node, tests in vitest) and GraalVM JavaScript on the Java XML toolkit (`json-schema/`). No Python or other runtimes. Port anything else before committing it.
+
 A root `Makefile` orchestrates the pipeline: XSD download → JSON Schema → schema HTML viewer. `make all` runs everything.
 
 Shared artifacts live at the repo root: `xsd/` (downloaded schemas), `generated-src/` (output), `assembly-config.json` (configuration).
