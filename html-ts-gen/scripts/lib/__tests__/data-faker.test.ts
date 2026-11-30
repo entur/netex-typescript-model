@@ -2,12 +2,12 @@ import { describe, it, expect } from "vitest";
 import {
   defaultForType,
   fake,
-  collectChoiceGroups,
   buildXml,
   toXmlShape,
   serialize,
 } from "../data-faker.js";
 import type { NetexLibrary } from "../types.js";
+import { collectChoiceGroups } from "../schema-nav.js";
 
 // ── defaultForType ──────────────────────────────────────────────────────────
 
@@ -226,8 +226,37 @@ describe("fake choice groups", () => {
   const TIME_PROPS = ["StartTime", "StartEvent", "EndTime", "EndEvent", "DayOffset", "Duration"];
   const emitted = (o: Record<string, unknown>) => TIME_PROPS.filter((k) => k in o);
 
-  it("Timeband: first alternative per group, nested suppression wins", () => {
+  it("Timeband: one alternative per group, nested suppression wins", () => {
     expect(emitted(fake(timeband, "Timeband"))).toEqual(["StartTime", "EndTime", "DayOffset"]);
+  });
+
+  // G1 picks A and suppresses B, so required G2 must fall through to C
+  const overlap: NetexLibrary = {
+    T: {
+      type: "object",
+      properties: { A: str, B: str, C: str },
+      "x-netex-choice-groups": [
+        { alts: [["A"], ["B"]], required: false },
+        { alts: [["B"], ["C"]], required: true },
+      ],
+    },
+  };
+  it.each([undefined, "required"] as const)("greedy pick across overlapping groups (fill: %s) → A, C", (fill) => {
+    expect(Object.keys(fake(overlap, "T", { fill }))).toEqual(fill ? ["C"] : ["A", "C"]);
+  });
+
+  it("outer pick overrides an inner pick: (A|(B|C)) → A only", () => {
+    const lib: NetexLibrary = {
+      T: {
+        type: "object",
+        properties: { A: str, B: str, C: str },
+        "x-netex-choice-groups": [
+          { alts: [["B"], ["C"]], required: false },
+          { alts: [["A"], ["B", "C"]], required: true },
+        ],
+      },
+    };
+    expect(Object.keys(fake(lib, "T"))).toEqual(["A"]);
   });
 
   it("collectChoiceGroups walks the inheritance chain in order", () => {
@@ -238,37 +267,45 @@ describe("fake choice groups", () => {
     ]);
   });
 
-  it("falls back to flat x-netex-choice when no groups are stamped", () => {
+  it("ignores the flat x-netex-choice stamp", () => {
     const lib: NetexLibrary = {
-      T: {
-        type: "object",
-        properties: { A: { ...str, "x-netex-choice": ["A", "B"] }, B: { ...str, "x-netex-choice": ["A", "B"] }, C: str },
-      },
+      T: { type: "object", properties: { A: { ...str, "x-netex-choice": ["A", "B"] }, B: { ...str, "x-netex-choice": ["A", "B"] } } },
     };
-    expect(Object.keys(fake(lib, "T"))).toEqual(["A", "C"]);
+    expect(Object.keys(fake(lib, "T"))).toEqual(["A", "B"]);
   });
 
-  it("fill: required → collectRequired props, first alternative of required groups, and $id/$version (xsd:key)", () => {
+  it("fill: required → only collectRequired props plus the picked alternative of required groups", () => {
     const out = fake(timeband, "Timeband", { fill: "required" });
-    expect(Object.keys(out).sort()).toEqual(["$id", "$version", "DayOffset", "EndTime"]);
+    expect(Object.keys(out).sort()).toEqual(["$id", "DayOffset", "EndTime"]);
   });
+});
 
-  describe("fill: multi", () => {
-    const lib = (bounds: Record<string, number>): NetexLibrary => ({
-      P: { type: "object", properties: { Items: { type: "array", items: { $ref: "#/definitions/I" }, ...bounds } } },
-      I: { type: "object", properties: { Label: str } },
-    });
+describe("fake array bounds", () => {
+  const lib = (items: object, bounds: Record<string, number>, required: string[] = []): NetexLibrary => ({
+    P: { type: "object", properties: { Items: { type: "array", items, ...bounds } }, required },
+    I: { type: "object", properties: { Label: { type: "string" } } },
+    E: { type: "string", enum: ["Spring", "Summer"], "x-netex-role": "enumeration" },
+    A: { type: "object", properties: { value: { type: "string" } }, "x-netex-atom": "string" },
+  });
+  const ITEMS = {
+    shallow: [{ $ref: "#/definitions/I" }, { Label: "string" }],
+    primitive: [{ type: "string" }, "string"],
+    enum: [{ $ref: "#/definitions/E" }, "Spring"],
+    atom: [{ $ref: "#/definitions/A" }, "string"],
+  } as const;
+
+  describe.each(Object.entries(ITEMS))("%s items", (_, [items, value]) => {
     it.each([
-      [{}, 2],
-      [{ minItems: 3 }, 3],
-      [{ maxItems: 1 }, 1],
-      [{ minItems: 4, maxItems: 4 }, 4],
-    ])("bounds %j → %i items", (bounds, n) => {
-      expect(fake(lib(bounds), "P", { fill: "multi" }).Items).toHaveLength(n);
-    });
-
-    it("default mode keeps one item", () => {
-      expect(fake(lib({ minItems: 3 }), "P").Items).toHaveLength(1);
+      [undefined, {}, 1],
+      [undefined, { minItems: 3 }, 3],
+      ["required", { minItems: 2 }, 2],
+      ["multi", {}, 2],
+      ["multi", { minItems: 3 }, 3],
+      ["multi", { maxItems: 1 }, 1],
+      ["multi", { minItems: 4, maxItems: 4 }, 4],
+    ] as const)("fill %s, bounds %j → %i items", (fill, bounds, n) => {
+      const l = lib(items, bounds, fill === "required" ? ["Items"] : []);
+      expect(fake(l, "P", { fill }).Items).toEqual(Array(n).fill(value));
     });
   });
 });

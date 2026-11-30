@@ -25,6 +25,7 @@ export {
   buildExclSet,
   flattenAllOf,
   collectRequired,
+  collectChoiceGroups,
   buildInheritanceChain,
 } from "./schema-nav.js";
 export { resolveDefType, resolvePropertyType, resolveAtom } from "./type-res.js";
