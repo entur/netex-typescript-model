@@ -48,6 +48,9 @@ jobs:
       - name: Build full assembly + generator tarball
         run: make all tarball-generator ASSEMBLY=network+timetable+fares+new-modes VERSION=${{ steps.version.outputs.value }}
 
+      - name: Converter tests
+        run: make test-converter
+
       - name: Stage release assets
         run: |
           mkdir -p release-assets

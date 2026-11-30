@@ -37,7 +37,7 @@ else
   OUT_NAME     := $(ASSEMBLY)
 endif
 
-.PHONY: all schema tarball tarball-generator clean clean_xsd cli-bundle hooks
+.PHONY: all schema tarball tarball-generator clean clean_xsd cli-bundle hooks test-converter
 
 all: $(GEN)/$(OUT_NAME)/netex-schema.html
 
@@ -71,7 +71,7 @@ cli-bundle: html-ts-gen/dist/ts-gen.mjs
 
 # ── JSON Schema from XSD ──────────────────────────────────────────────────────
 
-$(GEN)/$(OUT_NAME)/$(OUT_NAME).schema.json: xsd/2.0/NeTEx_publication.xsd
+$(GEN)/$(OUT_NAME)/$(OUT_NAME).schema.json: xsd/2.0/NeTEx_publication.xsd json-schema/xsd-to-jsonschema.js
 	cd json-schema \
 	  && mvn generate-resources -q \
 	  && java -Dscript.args="../xsd/2.0 ../$(GEN)/$(OUT_NAME) ../$(CONFIG)$(if $(PARTS_FLAG), $(PARTS_FLAG))$(if $(SG_FLAG), $(SG_FLAG))$(if $(CL_FLAG), $(CL_FLAG))" \
@@ -79,6 +79,15 @@ $(GEN)/$(OUT_NAME)/$(OUT_NAME).schema.json: xsd/2.0/NeTEx_publication.xsd
 	       --experimental-options --js.ecmascript-version=2022 --engine.WarnInterpreterOnly=false \
 	       xsd-to-jsonschema.js \
 	  && cd ../html-ts-gen && npm run validate:jsonschema
+
+# ── Converter tests (#57) ─────────────────────────────────────────────────────
+# Fixture XSDs, real-NeTEx asserts, corpus counts and --collapse checks
+# (html-ts-gen/scripts/lib/__tests__/converter-*.test.ts). Real-NeTEx suites read
+# generated-src/base, rebuilt here whenever the converter changes.
+
+test-converter:
+	$(MAKE) ASSEMBLY=base SUB_GRAPH= COLLAPSE= $(GEN)/base/base.schema.json
+	cd html-ts-gen && npx vitest run scripts/lib/__tests__/converter-
 
 # ── XSD download ──────────────────────────────────────────────────────────────
 

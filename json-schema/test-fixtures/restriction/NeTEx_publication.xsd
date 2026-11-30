@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- #54: complexContent restriction tightens required. -->
+<xsd:schema xmlns:xsd="http://www.w3.org/2001/XMLSchema" xmlns="urn:t" targetNamespace="urn:t" elementFormDefault="qualified">
+	<xsd:complexType name="Base">
+		<xsd:sequence>
+			<xsd:element name="Name" type="xsd:string" minOccurs="0"/>
+			<xsd:element name="Note" type="xsd:string" minOccurs="0"/>
+		</xsd:sequence>
+		<xsd:attribute name="id" type="xsd:string"/>
+		<xsd:attribute name="version" type="xsd:string"/>
+	</xsd:complexType>
+	<xsd:complexType name="Tight">
+		<xsd:complexContent>
+			<xsd:restriction base="Base">
+				<xsd:sequence>
+					<xsd:element name="Name" type="xsd:string"/>
+					<xsd:element name="Note" type="xsd:string" minOccurs="0"/>
+				</xsd:sequence>
+				<xsd:attribute name="id" type="xsd:string" use="required"/>
+			</xsd:restriction>
+		</xsd:complexContent>
+	</xsd:complexType>
+	<!-- element with inline restriction, like NeTEx DeckPlan -->
+	<xsd:element name="TightEl">
+		<xsd:complexType>
+			<xsd:complexContent>
+				<xsd:restriction base="Base">
+					<xsd:sequence>
+						<xsd:element name="Name" type="xsd:string" minOccurs="0"/>
+					</xsd:sequence>
+					<xsd:attribute name="id" type="xsd:string" use="required"/>
+				</xsd:restriction>
+			</xsd:complexContent>
+		</xsd:complexType>
+	</xsd:element>
+	<!-- nothing tightened: stays a bare $ref -->
+	<xsd:complexType name="Loose">
+		<xsd:complexContent>
+			<xsd:restriction base="Base">
+				<xsd:sequence>
+					<xsd:element name="Name" type="xsd:string" minOccurs="0"/>
+				</xsd:sequence>
+			</xsd:restriction>
+		</xsd:complexContent>
+	</xsd:complexType>
+</xsd:schema>

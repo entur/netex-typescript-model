@@ -1,9 +1,82 @@
-import { existsSync, writeFileSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, writeFileSync, mkdtempSync, rmSync, readFileSync, readdirSync } from "node:fs";
 import { resolve, join } from "node:path";
-import { execSync } from "node:child_process";
+import { execSync, execFileSync } from "node:child_process";
 import { tmpdir } from "node:os";
+import type { Def, NetexLibrary } from "../types.js";
+import { flattenAllOf } from "../schema-nav.js";
 
 export { loadNetexLibrary } from "../loader.js";
+
+/**
+ * Own-or-inherited property schema by raw (XSD) name.
+ * @param {NetexLibrary} lib JSON Schema definitions.
+ * @param {string} def Definition name.
+ * @param {string} name Raw property name (e.g. `id`, not `$id`).
+ * @returns {Def | undefined} The property schema, if any.
+ */
+export const prop = (lib: NetexLibrary, def: string, name: string): Def | undefined =>
+  flattenAllOf(lib, def).find((p) => p.prop[0] === name)?.schema;
+
+/**
+ * The def plus its allOf entries: every schema object that can hold own `properties`/`x-netex-*` stamps.
+ * @param {Def} def A definition.
+ * @returns {Def[]} `[def, ...def.allOf]`.
+ */
+export const ownSchemas = (def: Def): Def[] => [def, ...(def.allOf ?? [])];
+
+const JS_FLAGS = ["--experimental-options", "--js.ecmascript-version=2022", "--engine.WarnInterpreterOnly=false"];
+const CONVERTER_MAX_BUFFER = 64 * 1024 * 1024;
+
+// ── Converter (json-schema/xsd-to-jsonschema.js) ────────────────────────────
+
+export const jsonSchemaDir = resolve(import.meta.dirname, "../../../../json-schema");
+export const fixturesDir = join(jsonSchemaDir, "test-fixtures");
+export const assemblyConfig = resolve(jsonSchemaDir, "../assembly-config.json");
+const classpathFile = join(jsonSchemaDir, "target/classpath.txt");
+
+/**
+ * Why the converter cannot run here, or null when it can.
+ * @returns {string | null} Skip reason (missing classpath or java), null if runnable.
+ */
+export function converterMissing(): string | null {
+  if (!existsSync(classpathFile))
+    return `${classpathFile} not found. Run "cd json-schema && mvn generate-resources" first.`;
+  try {
+    execFileSync("java", ["-version"], { stdio: "ignore" });
+    return null;
+  } catch {
+    return "java not found on PATH.";
+  }
+}
+
+/**
+ * Run the GraalJS converter on an XSD dir (root file `NeTEx_publication.xsd`) into a temp dir.
+ * @param {string} xsdDir Directory holding `NeTEx_publication.xsd`.
+ * @param {string[]} args Extra script args: `[configPath] [--sub-graph X] [--collapse]`.
+ * @returns {Def} The parsed output schema (`definitions` plus top-level `x-netex-*`).
+ */
+export function runConverter(xsdDir: string, args: string[] = []): Def & { definitions: NetexLibrary } {
+  const out = mkdtempSync(join(tmpdir(), "netex-conv-"));
+  try {
+    execFileSync(
+      "java",
+      [
+        `-Dscript.args=${[xsdDir, out, ...args].join(" ")}`,
+        "-cp",
+        readFileSync(classpathFile, "utf-8").trim(),
+        "com.oracle.truffle.js.shell.JSLauncher",
+        ...JS_FLAGS,
+        "xsd-to-jsonschema.js",
+      ],
+      { cwd: jsonSchemaDir, stdio: ["ignore", "pipe", "pipe"], maxBuffer: CONVERTER_MAX_BUFFER },
+    );
+    const file = readdirSync(out).find((n) => n.endsWith(".schema.json"));
+    if (!file) throw new Error(`converter wrote no *.schema.json for ${xsdDir}`);
+    return JSON.parse(readFileSync(join(out, file), "utf-8"));
+  } finally {
+    rmSync(out, { recursive: true, force: true });
+  }
+}
 
 // ── XSD path ─────────────────────────────────────────────────────────────────
 

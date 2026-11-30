@@ -1,0 +1,76 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- #56: x-netex-choice-groups. -->
+<xsd:schema xmlns:xsd="http://www.w3.org/2001/XMLSchema" xmlns="urn:t" targetNamespace="urn:t" elementFormDefault="qualified">
+	<xsd:group name="AltGroup">
+		<xsd:sequence>
+			<xsd:element name="G1" type="xsd:string"/>
+			<xsd:element name="G2" type="xsd:string"/>
+		</xsd:sequence>
+	</xsd:group>
+	<xsd:complexType name="TopChoice">
+		<xsd:choice>
+			<xsd:element name="A" type="xsd:string"/>
+			<xsd:element name="B" type="xsd:string"/>
+		</xsd:choice>
+	</xsd:complexType>
+	<xsd:complexType name="OptChoice">
+		<xsd:sequence>
+			<xsd:element name="X" type="xsd:string"/>
+			<xsd:choice minOccurs="0">
+				<xsd:element name="A" type="xsd:string"/>
+				<xsd:element name="B" type="xsd:string"/>
+			</xsd:choice>
+		</xsd:sequence>
+	</xsd:complexType>
+	<xsd:complexType name="SeqAlt">
+		<xsd:sequence>
+			<xsd:choice>
+				<xsd:element name="A" type="xsd:string"/>
+				<xsd:sequence>
+					<xsd:element name="B" type="xsd:string"/>
+					<xsd:element name="C" type="xsd:string"/>
+				</xsd:sequence>
+			</xsd:choice>
+		</xsd:sequence>
+	</xsd:complexType>
+	<xsd:complexType name="Nested">
+		<xsd:sequence>
+			<xsd:choice>
+				<xsd:element name="A" type="xsd:string"/>
+				<xsd:choice>
+					<xsd:element name="B" type="xsd:string"/>
+					<xsd:element name="C" type="xsd:string"/>
+				</xsd:choice>
+			</xsd:choice>
+		</xsd:sequence>
+	</xsd:complexType>
+	<xsd:complexType name="InRepeating">
+		<xsd:sequence>
+			<xsd:choice maxOccurs="unbounded">
+				<xsd:element name="A" type="xsd:string"/>
+				<xsd:choice>
+					<xsd:element name="B" type="xsd:string"/>
+					<xsd:element name="C" type="xsd:string"/>
+				</xsd:choice>
+			</xsd:choice>
+		</xsd:sequence>
+	</xsd:complexType>
+	<xsd:complexType name="GroupAlt">
+		<xsd:sequence>
+			<xsd:choice>
+				<xsd:element name="A" type="xsd:string"/>
+				<xsd:group ref="AltGroup"/>
+			</xsd:choice>
+		</xsd:sequence>
+	</xsd:complexType>
+	<xsd:complexType name="Extended">
+		<xsd:complexContent>
+			<xsd:extension base="TopChoice">
+				<xsd:choice>
+					<xsd:element name="P" type="xsd:string"/>
+					<xsd:element name="Q" type="xsd:string"/>
+				</xsd:choice>
+			</xsd:extension>
+		</xsd:complexContent>
+	</xsd:complexType>
+</xsd:schema>

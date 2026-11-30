@@ -1,0 +1,110 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- #52: repeated container content must become arrays. -->
+<xsd:schema xmlns:xsd="http://www.w3.org/2001/XMLSchema" xmlns="urn:t" targetNamespace="urn:t" elementFormDefault="qualified">
+	<xsd:element name="Ref" type="xsd:string"/>
+	<xsd:group name="PairGroup">
+		<xsd:sequence>
+			<xsd:element name="G1" type="xsd:string"/>
+			<xsd:element name="G2" type="xsd:string"/>
+		</xsd:sequence>
+	</xsd:group>
+	<xsd:group name="OptGroup">
+		<xsd:sequence>
+			<xsd:element name="O1" type="xsd:string"/>
+		</xsd:sequence>
+	</xsd:group>
+	<!-- element maxOccurs -->
+	<xsd:complexType name="ElemMax">
+		<xsd:sequence>
+			<xsd:element name="A" type="xsd:string" maxOccurs="unbounded"/>
+		</xsd:sequence>
+	</xsd:complexType>
+	<!-- choice maxOccurs="unbounded" + unrelated sibling -->
+	<xsd:complexType name="ChoiceUnb">
+		<xsd:sequence>
+			<xsd:element name="Sib" type="xsd:string"/>
+			<xsd:choice maxOccurs="unbounded">
+				<xsd:element ref="Ref"/>
+				<xsd:element name="B" type="xsd:string"/>
+			</xsd:choice>
+		</xsd:sequence>
+	</xsd:complexType>
+	<!-- top-level repeating choice -->
+	<xsd:complexType name="ChoiceTop">
+		<xsd:choice maxOccurs="unbounded">
+			<xsd:element name="C1" type="xsd:string"/>
+			<xsd:element name="C2" type="xsd:string"/>
+		</xsd:choice>
+	</xsd:complexType>
+	<!-- bounded choice -->
+	<xsd:complexType name="ChoiceBounded">
+		<xsd:sequence>
+			<xsd:choice maxOccurs="3">
+				<xsd:element name="D1" type="xsd:string"/>
+				<xsd:element name="D2" type="xsd:string"/>
+			</xsd:choice>
+		</xsd:sequence>
+	</xsd:complexType>
+	<!-- nested choice in a repeating choice -->
+	<xsd:complexType name="ChoiceNested">
+		<xsd:sequence>
+			<xsd:choice maxOccurs="unbounded">
+				<xsd:element name="E1" type="xsd:string"/>
+				<xsd:choice>
+					<xsd:element name="E2" type="xsd:string"/>
+					<xsd:element name="E3" type="xsd:string"/>
+				</xsd:choice>
+			</xsd:choice>
+		</xsd:sequence>
+	</xsd:complexType>
+	<!-- sequence maxOccurs -->
+	<xsd:complexType name="SeqMax">
+		<xsd:sequence>
+			<xsd:sequence maxOccurs="unbounded">
+				<xsd:element name="F1" type="xsd:string"/>
+				<xsd:element name="F2" type="xsd:string"/>
+			</xsd:sequence>
+		</xsd:sequence>
+	</xsd:complexType>
+	<!-- repeated group ref -->
+	<xsd:complexType name="GroupMax">
+		<xsd:sequence>
+			<xsd:group ref="PairGroup" maxOccurs="unbounded"/>
+		</xsd:sequence>
+	</xsd:complexType>
+	<!-- group inside a repeating choice -->
+	<xsd:complexType name="GroupInChoice">
+		<xsd:sequence>
+			<xsd:choice maxOccurs="unbounded">
+				<xsd:element name="H" type="xsd:string"/>
+				<xsd:group ref="PairGroup"/>
+			</xsd:choice>
+		</xsd:sequence>
+	</xsd:complexType>
+	<!-- controls: single choice; child inside a repeated element's inline type -->
+	<xsd:complexType name="Controls">
+		<xsd:sequence>
+			<xsd:choice>
+				<xsd:element name="S1" type="xsd:string"/>
+				<xsd:element name="S2" type="xsd:string"/>
+			</xsd:choice>
+			<xsd:element name="Rep" maxOccurs="unbounded">
+				<xsd:complexType>
+					<xsd:sequence>
+						<xsd:element name="Inner" type="xsd:string"/>
+					</xsd:sequence>
+				</xsd:complexType>
+			</xsd:element>
+		</xsd:sequence>
+	</xsd:complexType>
+	<!-- optional containers must not leak required -->
+	<xsd:complexType name="OptContainers">
+		<xsd:sequence>
+			<xsd:element name="Must" type="xsd:string"/>
+			<xsd:sequence minOccurs="0">
+				<xsd:element name="SeqChild" type="xsd:string"/>
+			</xsd:sequence>
+			<xsd:group ref="OptGroup" minOccurs="0"/>
+		</xsd:sequence>
+	</xsd:complexType>
+</xsd:schema>

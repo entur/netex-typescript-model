@@ -26,9 +26,12 @@ beforeAll(() => warmupXmllint(), 60_000);
 
 // ── Tests ────────────────────────────────────────────────────────────────────
 
+// undefined = default fill; "required"/"multi" (#57) catch missing `required` and lost repetition.
+const FILLS = [undefined, "required", "multi"] as const;
+
 describe.each(TEST_ENTITIES)("$name (role: $role)", (entity) => {
-  it("validates against NeTEx XSD (ignoring keyref)", { timeout: 60_000 }, () => {
-    const mock = fake(netexLibrary, entity.name);
+  it.each(FILLS)("validates against NeTEx XSD (ignoring keyref), fill: %s", { timeout: 60_000 }, (fill) => {
+    const mock = fake(netexLibrary, entity.name, { fill });
     const xml = serialize(netexLibrary, entity.name, mock);
     const full = wrapInPublicationDelivery(entity, xml);
     const { valid, stderr } = validateWithXmllint(full);
