@@ -2,13 +2,17 @@ import { existsSync, writeFileSync, mkdtempSync, rmSync, readFileSync, readdirSy
 import { resolve, join } from "node:path";
 import { execSync, execFileSync } from "node:child_process";
 import { tmpdir } from "node:os";
+import { expect } from "vitest";
 import type { Def, NetexLibrary } from "../types.js";
 import { flattenAllOf } from "../schema-nav.js";
+import { collapseColl, collapseCollAsRef } from "../collapse.js";
 
 export { loadNetexLibrary } from "../loader.js";
 
 const JS_FLAGS = ["--experimental-options", "--js.ecmascript-version=2022", "--engine.WarnInterpreterOnly=false"];
 const CONVERTER_MAX_BUFFER = 64 * 1024 * 1024;
+/** xmllint message for an element instance of an abstract substitution head (#53). */
+const ABSTRACT_ELEMENT = "The element declaration is abstract";
 
 /**
  * Own-or-inherited property schema by raw (XSD) name.
@@ -33,6 +37,21 @@ export const ref = (name: string): Def => ({ $ref: `#/definitions/${name}` });
  * @returns {Def[]} `[def, ...def.allOf]`.
  */
 export const ownSchemas = (def: Def): Def[] => [def, ...(def.allOf ?? [])];
+
+/**
+ * The child `fake()` must fill in a collection-role property (#53): the Ref child first,
+ * else the single entity/structure child. Same pick as `--collapse-collections`.
+ * @param {NetexLibrary} lib JSON Schema definitions.
+ * @param {Def} propSchema The collection property's schema.
+ * @returns {{ child: string; item?: string } | null} Child key inside the wrapper, plus the item
+ *   definition for an entity/structure child; null when the collection doesn't collapse.
+ */
+export function collPick(lib: NetexLibrary, propSchema: Def): { child: string; item?: string } | null {
+  const r = collapseCollAsRef(lib, "", propSchema);
+  if (r) return { child: r.refChildKey };
+  const c = collapseColl(lib, "", propSchema);
+  return c && { child: c.childKey, item: c.target };
+}
 
 // ── Converter (json-schema/xsd-to-jsonschema.js) ────────────────────────────
 
@@ -193,4 +212,20 @@ export function nonKeyrefErrors(stderr: string): string[] {
     .split("\n")
     .filter((l) => l.includes("Schemas validity error"))
     .filter((l) => !l.includes("key-sequence"));
+}
+
+/**
+ * Assert an entity's XML, wrapped in a PublicationDelivery, is XSD-valid apart from keyref errors.
+ * Abstract substitution heads (#53) get their own assertion so they fail by name. A failure with no
+ * schema-validity line (e.g. a parse error) fails too, instead of passing as "no errors".
+ * @param {TestEntity} entity The entity and its frame placement.
+ * @param {string} entityXml The entity element's XML.
+ */
+export function expectXsdValid(entity: TestEntity, entityXml: string): void {
+  const { valid, stderr } = validateWithXmllint(wrapInPublicationDelivery(entity, entityXml));
+  if (valid) return;
+  expect(stderr, `xmllint failed for ${entity.name} with unexpected output`).toContain("Schemas validity error");
+  const errors = nonKeyrefErrors(stderr);
+  expect(errors.filter((l) => l.includes(ABSTRACT_ELEMENT)), `${entity.name}: abstract element heads emitted`).toEqual([]);
+  expect(errors, `xmllint errors for ${entity.name}:\n${errors.join("\n")}`).toEqual([]);
 }

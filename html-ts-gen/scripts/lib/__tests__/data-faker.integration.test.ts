@@ -1,14 +1,11 @@
-import { describe, it, expect, beforeAll } from "vitest";
+import { describe, it, expect } from "vitest";
 import { fake, serialize } from "../data-faker.js";
-import { loadNetexLibrary } from "./test-helpers.js";
-import type { NetexLibrary } from "../types.js";
+import { buildTypeOverrides } from "../collapse.js";
+import { collectRequired, flattenAllOf } from "../schema-nav.js";
+import { loadNetexLibrary, collPick, CORE } from "./test-helpers.js";
 
-let lib: NetexLibrary;
-let vtMock: Record<string, unknown>;
-beforeAll(() => {
-  lib = loadNetexLibrary();
-  vtMock = fake(lib, "VehicleType");
-});
+const lib = loadNetexLibrary();
+const vtMock = fake(lib, "VehicleType");
 
 describe("fake — VehicleType (real schema)", () => {
 
@@ -156,5 +153,52 @@ describe("serialize — VehicleType (real schema)", () => {
 
     const xml = serialize(lib, "VehicleType", vtMock);
     expect(xml).toContain('version=');
+  });
+});
+
+// ── #53: collections, entity items, enum-list attributes (real schema) ───────
+
+/** Canonical names (`$id`, `Text`) of a definition's required props. */
+const requiredProps = (name: string): string[] => {
+  const req = collectRequired(lib, name);
+  return flattenAllOf(lib, name).filter((p) => req.has(p.prop[0])).map((p) => p.prop[1]);
+};
+
+describe.each(CORE)("fake fills $name _RelStructure collections", ({ name }) => {
+  const props = flattenAllOf(lib, name);
+  const picks = [...buildTypeOverrides(lib, name, { collapseCollections: true }, props).keys()].map((k) => ({
+    k,
+    ...collPick(lib, props.find((p) => p.prop[1] === k)!.schema)!,
+  }));
+
+  it.each([
+    [undefined, 1],
+    ["multi", 2],
+  ] as const)("fill %s: each collapsible collection holds only its collapse-picked child, %i item(s)", (fill, n) => {
+    const raw = fake(lib, name, { fill });
+    for (const { k, child } of picks) {
+      const wrapper = (raw[k] ?? {}) as Record<string, unknown>;
+      expect(Object.keys(wrapper).filter((c) => !c.startsWith("$")), `${name}.${k} children`).toEqual([child]);
+      expect(wrapper[child], `${name}.${k}.${child}`).toHaveLength(n);
+    }
+  });
+
+  it("fill multi: entity/structure items (alternativeTexts, …) carry the item type's required props", () => {
+    const raw = fake(lib, name, { fill: "multi" });
+    const itemColls = picks.filter((p) => p.item);
+    expect(itemColls.map((p) => p.k)).toContain("alternativeTexts");
+    for (const { k, child, item } of itemColls) {
+      const items = ((raw[k] ?? {}) as Record<string, Record<string, unknown>[]>)[child];
+      expect(items, `${name}.${k}.${child}`).toHaveLength(2);
+      for (const r of requiredProps(item!)) {
+        for (const x of items) expect(Object.keys(x),`${name}.${k}.${child} item (${item})`).toContain(r);
+      }
+    }
+  });
+});
+
+describe("fake enum-list attribute — InfoLink (real schema)", () => {
+  it("$typeOfInfoLink is a TypeOfInfoLinkEnumeration token, not 'string'", () => {
+    expect(lib.TypeOfInfoLinkEnumeration.enum).toContain(fake(lib, "InfoLink").$typeOfInfoLink);
   });
 });

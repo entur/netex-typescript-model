@@ -8,6 +8,7 @@ import {
 } from "../data-faker.js";
 import type { NetexLibrary } from "../types.js";
 import { collectChoiceGroups } from "../schema-nav.js";
+import { ref } from "./test-helpers.js";
 
 // ── defaultForType ──────────────────────────────────────────────────────────
 
@@ -149,9 +150,10 @@ describe("fake", () => {
     expect(typeof ref.$ref).toBe("string");
   });
 
-  it("fills collection properties with empty array", () => {
+  // #53: was `[]`; a collection now holds its picked child (see "fake _RelStructure collections")
+  it("fills a collection property as a wrapper holding one item of its single child", () => {
     const result = fake(syntheticNetexLibrary, "MyEntity");
-    expect(result.items).toEqual([]);
+    expect(result.items).toEqual({ Item: [{ label: "string" }] });
   });
 
   it("fills shallow-complex ref as nested object", () => {
@@ -307,6 +309,94 @@ describe("fake array bounds", () => {
       const l = lib(items, bounds, fill === "required" ? ["Items"] : []);
       expect(fake(l, "P", { fill }).Items).toEqual(Array(n).fill(value));
     });
+  });
+});
+
+// ── fake: _RelStructure collections (#53) ───────────────────────────────────
+
+describe("fake _RelStructure collections", () => {
+  const str = { type: "string" };
+  const attr = { type: "string", xml: { attribute: true } };
+  // things: Ref child + entity child (Ref wins); notes: entity child only, too deep for the shallow faker
+  const lib = (bounds: Record<string, number> = {}, required: string[] = []): NetexLibrary => ({
+    P: { type: "object", properties: { things: ref("things_RelStructure"), notes: ref("notes_RelStructure") }, required },
+    things_RelStructure: {
+      type: "object",
+      "x-netex-role": "collection",
+      properties: {
+        id: attr,
+        ThingRef: { type: "array", items: ref("ThingRef"), ...bounds },
+        Thing: { type: "array", items: ref("Thing"), ...bounds },
+      },
+      "x-netex-choice-groups": [{ alts: [["ThingRef"], ["Thing"]], required: true }],
+    },
+    ThingRef: { allOf: [ref("ThingRefStructure")], "x-netex-role": "reference", "x-netex-refTarget": "Thing" },
+    ThingRefStructure: { type: "object", "x-netex-role": "reference", properties: { value: str, ref: attr }, required: ["ref"] },
+    Thing: { type: "object", "x-netex-role": "entity", properties: { id: attr, Name: str } },
+    notes_RelStructure: {
+      type: "object",
+      "x-netex-role": "collection",
+      properties: { Note: { type: "array", items: ref("Note"), ...bounds } },
+      required: ["Note"],
+    },
+    // Self-nested collection (like AlternativeText.alternativeTexts) plus a two-level struct
+    Note: {
+      type: "object",
+      properties: { id: attr, Body: str, notes: ref("notes_RelStructure"), Detail: ref("Detail") },
+      required: ["id", "Body"],
+    },
+    Detail: { type: "object", properties: { Inner: ref("Inner") } },
+    Inner: { type: "object", properties: { X: str } },
+  });
+  const PICKS = { things: "ThingRef", notes: "Note" };
+
+  it.each([
+    [undefined, {}, 1],
+    [undefined, { minItems: 3 }, 3],
+    ["required", {}, 1],
+    ["multi", {}, 2],
+    ["multi", { minItems: 3 }, 3],
+    ["multi", { maxItems: 1 }, 1],
+  ] as const)("fill %s, child bounds %j → wrapper holds only the picked child, %i item(s)", (fill, bounds, n) => {
+    const out = fake(lib(bounds, Object.keys(PICKS)), "P", { fill });
+    for (const [k, pick] of Object.entries(PICKS)) {
+      const wrapper = out[k] as Record<string, unknown[]>;
+      expect(Object.keys(wrapper).filter((c) => !c.startsWith("$")), k).toEqual([pick]);
+      expect(wrapper[pick], `${k}.${pick}`).toHaveLength(n);
+    }
+  });
+
+  it("Ref-child items are ref objects", () => {
+    expect(fake(lib(), "P").things).toMatchObject({ ThingRef: [{ $ref: expect.any(String) }] });
+  });
+
+  it("entity items the shallow faker can't build still carry their required props", () => {
+    const required = { $id: expect.any(String), Body: expect.any(String) };
+    expect(fake(lib(), "P", { fill: "multi" }).notes).toMatchObject({ Note: [required, required] });
+  });
+});
+
+// ── fake: enum-list attributes (#53) ─────────────────────────────────────────
+
+describe("fake enum-list attributes", () => {
+  const enumItems = { type: "array", items: ref("KindEnumeration"), "x-netex-atom": "array" };
+  const lib: NetexLibrary = {
+    P: {
+      type: "object",
+      properties: {
+        kinds: { allOf: [ref("KindListOfEnumerations")], xml: { attribute: true } },
+        tokens: { ...enumItems, xml: { attribute: true } },
+      },
+    },
+    KindListOfEnumerations: { ...enumItems, "x-netex-role": "enumList" },
+    KindEnumeration: { type: "string", enum: ["web", "app"], "x-netex-role": "enumeration" },
+  };
+
+  it.each([
+    ["$kinds", "role enumList"],
+    ["$tokens", "inline list atom of enum items"],
+  ])("%s (%s) fakes to the first enum token as a string", (k) => {
+    expect(fake(lib, "P")[k]).toBe("web");
   });
 });
 
