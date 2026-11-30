@@ -18,7 +18,7 @@ export function classifySchema(prop: Def): SchemaShape {
       const target = allOfRef(prop.items.allOf);
       if (target) return { kind: "refArray", target };
     }
-    return { kind: "array", itemType: prop.items.type || "any" };
+    return { kind: "array", itemType: prop.items.type || "unknown" };
   }
   if (prop.type) {
     const type = Array.isArray(prop.type) ? prop.type.join(" | ") : prop.type;

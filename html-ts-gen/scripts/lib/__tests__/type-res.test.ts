@@ -159,7 +159,7 @@ describe("resolveDefType", () => {
       EmptyObj: { type: "object" },
     };
     const result = resolveDefType(lib, "EmptyObj");
-    expect(result.ts).toBe("any");
+    expect(result.ts).toBe("unknown");
     expect(result.complex).toBe(false);
     expect(result.via).toEqual([{ name: "EmptyObj", rule: "empty-object" }]);
   });
