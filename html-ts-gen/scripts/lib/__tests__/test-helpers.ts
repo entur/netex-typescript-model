@@ -7,6 +7,9 @@ import { flattenAllOf } from "../schema-nav.js";
 
 export { loadNetexLibrary } from "../loader.js";
 
+const JS_FLAGS = ["--experimental-options", "--js.ecmascript-version=2022", "--engine.WarnInterpreterOnly=false"];
+const CONVERTER_MAX_BUFFER = 64 * 1024 * 1024;
+
 /**
  * Own-or-inherited property schema by raw (XSD) name.
  * @param {NetexLibrary} lib JSON Schema definitions.
@@ -23,9 +26,6 @@ export const prop = (lib: NetexLibrary, def: string, name: string): Def | undefi
  * @returns {Def[]} `[def, ...def.allOf]`.
  */
 export const ownSchemas = (def: Def): Def[] => [def, ...(def.allOf ?? [])];
-
-const JS_FLAGS = ["--experimental-options", "--js.ecmascript-version=2022", "--engine.WarnInterpreterOnly=false"];
-const CONVERTER_MAX_BUFFER = 64 * 1024 * 1024;
 
 // ── Converter (json-schema/xsd-to-jsonschema.js) ────────────────────────────
 

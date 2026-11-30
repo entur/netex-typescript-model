@@ -31,7 +31,8 @@ const FILLS = [undefined, "required", "multi"] as const;
 
 describe.each(TEST_ENTITIES)("$name (role: $role)", (entity) => {
   it.each(FILLS)("validates against NeTEx XSD (ignoring keyref), fill: %s", { timeout: 60_000 }, (fill) => {
-    const mock = fake(netexLibrary, entity.name, { fill });
+    // PublicationDelivery's *_AnyVersionedKey xsd:keys need @version, which the entity type leaves optional
+    const mock = { ...fake(netexLibrary, entity.name, { fill }), $version: "1" };
     const xml = serialize(netexLibrary, entity.name, mock);
     const full = wrapInPublicationDelivery(entity, xml);
     const { valid, stderr } = validateWithXmllint(full);

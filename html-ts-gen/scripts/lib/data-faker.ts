@@ -9,65 +9,43 @@
  */
 
 import { XMLBuilder } from "fast-xml-parser";
-import type { NetexLibrary, Def, FlatProperty } from "./types.js";
+import type { NetexLibrary, Def, FlatProperty, ChoiceGroup } from "./types.js";
 import type { CollapseOpts } from "./collapse.js";
 import { collapseRef, collapseColl, collapseCollAsRef } from "./collapse.js";
 import { classifySchema, defRole, isDynNocRef, isRefType } from "./classify.js";
-import { flattenAllOf, collectRequired } from "./schema-nav.js";
+import { flattenAllOf, collectRequired, collectChoiceGroups } from "./schema-nav.js";
 import { resolvePropertyType, resolveAtom } from "./type-res.js";
 import { resolveConcreteElement } from "./dep-graph.js";
-import { deref } from "./util.js";
 
-/** Items per array in `fill: "multi"` mode, before minItems/maxItems clamping. */
-const MULTI_ITEMS = 2;
-/** Kept by `fill: "required"` though optional: PublicationDelivery's `*_AnyVersionedKey` xsd:keys need `@id` + `@version`.
- *  `@id` is left to `required` (use="required" on entities), so required fill still catches its loss (#18/#54). */
-const IDENTITY_ATTRS = new Set(["$version"]);
+/** Minimum items per array: default/required fill, and `fill: "multi"` (both raised by minItems, capped by maxItems). */
+const MIN_ITEMS = 1, MULTI_ITEMS = 2;
 
-/** One non-repeating `xsd:choice`, as stamped by the converter in `x-netex-choice-groups`. */
-export interface ChoiceGroup {
-  /** Property names per alternative, in XSD order (nested choices contribute their names too). */
-  alts: string[][];
-  /** True when the choice must occur (effective minOccurs >= 1, no empty alternative). */
-  required: boolean;
-}
-
-/** Opt-in fill modes for `fake`. Omitted: every prop, one item per array. */
+/** Opt-in fill modes for `fake`. Omitted: every prop, `max(minItems, 1)` items per array. */
 export interface FakeOpts {
-  /** `required`: only `collectRequired` props plus the first alternative of each required choice group.
-   *  `multi`: `max(minItems, 2)` items per filled array, capped at `maxItems`. */
+  /** `required`: only `collectRequired` props plus the picked alternative of each required choice group.
+   *  `multi`: `max(minItems, 2)` items per array, capped at `maxItems`. */
   fill?: "required" | "multi";
 }
 
 /**
- * Collect `x-netex-choice-groups` along the `$ref`/`allOf` inheritance chain, base first.
- * @param {NetexLibrary} netexLibrary JSON Schema definitions.
- * @param {string} name Definition name.
- * @returns {ChoiceGroup[]} Groups in stamped order (innermost choice first within one schema object).
+ * Greedy choice pick, innermost group first: each group takes its first alternative that still has a
+ * non-suppressed name, then suppresses names found only in its other alternatives and in no chosen one.
+ * Timeband → StartTime, EndTime, DayOffset; G1=(A|B), G2=(B|C) → A, C.
  */
-export function collectChoiceGroups(netexLibrary: NetexLibrary, name: string): ChoiceGroup[] {
-  const visited = new Set<string>();
-  const own = (s: Def): ChoiceGroup[] => s["x-netex-choice-groups"] ?? [];
-  const walk = (n: string): ChoiceGroup[] => {
-    if (visited.has(n)) return [];
-    visited.add(n);
-    const def = netexLibrary[n];
-    if (!def) return [];
-    if (def.$ref) return walk(deref(def.$ref));
-    const inherited = (def.allOf ?? []).flatMap((e: Def) => (e.$ref ? walk(deref(e.$ref)) : own(e)));
-    return [...inherited, ...own(def)];
-  };
-  return walk(name);
+function pickChoices(groups: ChoiceGroup[]): { picked: string[][]; suppressed: Set<string> } {
+  return groups.reduce(
+    ({ picked, suppressed }, g) => {
+      const alt = g.alts.find((a) => a.some((n) => !suppressed.has(n))) ?? g.alts[0];
+      const chosen = new Set([...picked.flat(), ...alt]);
+      const drop = g.alts.filter((a) => a !== alt).flat().filter((n) => !chosen.has(n));
+      return { picked: [...picked, alt], suppressed: new Set([...suppressed, ...drop]) };
+    },
+    { picked: [] as string[][], suppressed: new Set<string>() },
+  );
 }
 
-/**
- * Names `fake` must never emit: each group keeps its first alternative and suppresses names that
- * appear only in its other alternatives; a suppressed name stays out even if a later group's first
- * alternative lists it (e.g. Timeband → StartTime, EndTime, DayOffset).
- */
-function suppressedByChoice(groups: ChoiceGroup[]): Set<string> {
-  return new Set(groups.flatMap((g) => g.alts.slice(1).flat().filter((n) => !g.alts[0].includes(n))));
-}
+/** An `xsd:maxOccurs > 1` array (not an inline `xsd:list`, which is one text value). */
+const isOccurrenceArray = (s: Def): boolean => s.type === "array" && !!s.items && s["x-netex-atom"] !== "array";
 
 // ── Code generation helpers ──────────────────────────────────────────────────
 
@@ -228,9 +206,9 @@ function fakeCollectionWrapper(
   return null;
 }
 
-/** `n` shallow copies of `item`. */
-function repeat(item: Record<string, unknown>, n: number): Record<string, unknown>[] {
-  return Array.from({ length: n }, () => ({ ...item }));
+/** `n` copies of `item` (objects shallow-copied, so items don't share one object). */
+function repeat<T>(item: T, n: number): T[] {
+  return Array.from({ length: n }, () => (item && typeof item === "object" && !Array.isArray(item) ? { ...item } : item));
 }
 
 /**
@@ -239,219 +217,134 @@ function repeat(item: Record<string, unknown>, n: number): Record<string, unknow
  * Uses `flattenAllOf` (pre-inline) to collect all properties, then fills
  * each with a sensible default value based on its resolved type.
  *
- * Choices: reads `x-netex-choice-groups` along the inheritance chain when present
- * (first alternative of each group), else falls back to the flat `x-netex-choice` stamp.
+ * Choices: reads `x-netex-choice-groups` along the inheritance chain and emits one
+ * alternative per group (see `pickChoices`). Arrays get `max(minItems, 1)` items
+ * (`multi`: `max(minItems, 2)`), capped at `maxItems`.
  *
  * @param {NetexLibrary} netexLibrary JSON Schema definitions.
  * @param {string} name Definition name.
- * @param {FakeOpts} [opts] Opt-in fill mode; default fills every prop with one item per array.
+ * @param {FakeOpts} [opts] Opt-in fill mode; default fills every prop.
  * @returns {Record<string, unknown>} Stem object, input for `serialize`.
  */
 export function fake(netexLibrary: NetexLibrary, name: string, opts?: FakeOpts): Record<string, unknown> {
-  const props = flattenAllOf(netexLibrary, name);
-  const result: Record<string, unknown> = {};
-  const usedChoiceGroups = new Set<string>();
   const groups = collectChoiceGroups(netexLibrary, name);
-  const suppressed = suppressedByChoice(groups);
+  const { picked, suppressed } = pickChoices(groups);
   const keep =
     opts?.fill === "required"
-      ? new Set([...collectRequired(netexLibrary, name), ...groups.filter((g) => g.required).flatMap((g) => g.alts[0])])
+      ? new Set([...collectRequired(netexLibrary, name), ...groups.flatMap((g, i) => (g.required ? picked[i] : []))])
       : null;
-  const skip = ([raw, canon]: [string, string]): boolean =>
-    suppressed.has(raw) || (keep !== null && !keep.has(raw) && !IDENTITY_ATTRS.has(canon));
-  // Only a real occurrence array repeats; a wrapper that merely resolves to T[] stays single.
   const reps = (s: Def): number =>
-    opts?.fill === "multi" && s.type === "array" ? Math.min(Math.max(s.minItems ?? 0, MULTI_ITEMS), s.maxItems ?? Infinity) : 1;
+    Math.min(Math.max(s.minItems ?? 0, opts?.fill === "multi" ? MULTI_ITEMS : MIN_ITEMS), s.maxItems ?? Infinity);
 
-  for (const p of props) {
-    const propName = p.prop[1];
-    const schema = p.schema;
+  const entries = flattenAllOf(netexLibrary, name)
+    .filter(({ prop: [raw] }) => !suppressed.has(raw) && (!keep || keep.has(raw)))
+    .map(({ prop: [, propName], schema }) => {
+      if (!isOccurrenceArray(schema)) return [propName, fakeValue(netexLibrary, name, propName, schema, reps)] as const;
+      const item = fakeValue(netexLibrary, name, propName, schema.items, reps);
+      return [propName, item === undefined ? [] : repeat(item, reps(schema))] as const;
+    });
+  return Object.fromEntries(entries.filter(([, v]) => v !== undefined));
+}
 
-    if (skip(p.prop)) continue;
+/** Fake one (non-occurrence-array) value; `undefined` means omit the property. */
+function fakeValue(
+  netexLibrary: NetexLibrary,
+  name: string,
+  propName: string,
+  schema: Def,
+  reps: (arraySchema: Def) => number,
+): unknown {
+  // x-fixed-single-enum: use the context-resolved value
+  if (typeof schema["x-fixed-single-enum"] === "string") return name;
 
-    // Legacy flat stamp: only emit the first alternative from each choice group
-    const choiceGroup = groups.length ? undefined : (schema["x-netex-choice"] as string[] | undefined);
-    if (choiceGroup) {
-      const groupKey = choiceGroup.join(",");
-      if (usedChoiceGroups.has(groupKey)) continue;
-      usedChoiceGroups.add(groupKey);
-    }
+  // Dynamic NameOfClass ref — use the parent type name as a sensible default
+  if (isDynNocRef(schema)) return name;
 
-    // x-fixed-single-enum: use the context-resolved value
-    if (typeof schema["x-fixed-single-enum"] === "string") {
-      result[propName] = name;
-      continue;
-    }
+  if (propName === "$id") return `ENT:${name}:1`;
+  if (propName === "$version") return "1";
 
-    // Dynamic NameOfClass ref — use the parent type name as a sensible default
-    if (isDynNocRef(schema)) {
-      result[propName] = name;
-      continue;
-    }
+  const resolved = resolvePropertyType(netexLibrary, schema, name);
 
-    // $id attribute
-    if (propName === "$id") {
-      result[propName] = `ENT:${name}:1`;
-      continue;
-    }
-    // $version attribute
-    if (propName === "$version") {
-      result[propName] = "1";
-      continue;
-    }
-
-    const resolved = resolvePropertyType(netexLibrary, schema, name);
-
-    // Enum name (stamped enumeration)
-    if (resolved.via && resolved.via.length > 0) {
-      const lastHop = resolved.via[resolved.via.length - 1];
-      if (lastHop.rule === "enum") {
-        const enumDef = netexLibrary[lastHop.name];
-        if (enumDef?.enum) {
-          // Enum list (x-netex-atom:array)
-          if (resolved.ts.endsWith("[]")) {
-            result[propName] = [enumDef.enum[0]];
-          } else {
-            result[propName] = enumDef.enum[0];
-          }
-          continue;
-        }
-      }
-    }
-
-    // Reference type
-    const shape = classifySchema(schema);
-    if (shape.kind === "ref") {
-      const targetDef = netexLibrary[shape.target];
-      const role = defRole(targetDef);
-      if (role === "reference") {
-        result[propName] = fakeRef(netexLibrary, shape.target);
-        continue;
-      }
-      if (role === "abstract" && targetDef?.["x-netex-sg-members"]) {
-        const concrete = resolveConcreteElement(netexLibrary, shape.target);
-        result[propName] = fakeRef(netexLibrary, concrete);
-        continue;
-      }
-      if (role === "collection") {
-        result[propName] = [];
-        continue;
-      }
-
-      // Empty-object types (e.g. Extensions — xsd:any wrapper, no properties)
-      const resolvedTarget = resolveRefTarget(netexLibrary, shape.target);
-      const resolvedDef = netexLibrary[resolvedTarget];
-      if (resolvedDef && resolvedDef.type === "object" && !resolvedDef.properties && !resolvedDef.allOf) {
-        // Skip — emitting content for an element-only empty type causes validation errors
-        continue;
-      }
-
-      // Unannotated collection wrapper (e.g. keyList → KeyListStructure, privateCodes → PrivateCodesStructure)
-      // Single array property, no role/atom — emit one child element
-      if (resolvedDef && !resolvedDef["x-netex-role"] && !resolvedDef["x-netex-atom"]) {
-        const child = fakeCollectionWrapper(netexLibrary, resolvedTarget, reps);
-        if (child) {
-          result[propName] = child;
-          continue;
-        }
-      }
-
-      // Atom types (simpleObj)
-      const atom = resolveAtom(netexLibrary, shape.target);
-      if (atom === "simpleObj") {
-        result[propName] = tryFakeShallow(netexLibrary, shape.target) ?? {};
-        continue;
-      }
-      // Single-prop atom collapses to primitive — check format on terminal def
-      if (atom && atom !== "array") {
-        const terminalName = resolveRefTarget(netexLibrary, shape.target);
-        const fmt = netexLibrary[terminalName]?.format;
-        if (fmt === "duration") result[propName] = "PT1H";
-        else if (fmt === "date-time") result[propName] = "2025-01-01T00:00:00";
-        else if (fmt === "date") result[propName] = "2025-01-01";
-        else if (fmt === "time") result[propName] = "00:00:00";
-        else if (atom === "string") result[propName] = "string";
-        else if (atom === "number" || atom === "integer") result[propName] = 0;
-        else if (atom === "boolean") result[propName] = false;
-        else result[propName] = "string";
-        continue;
-      }
-    }
-
-    // Primitives
-    if (!resolved.complex) {
-      const ts = resolved.ts;
-      if (ts === "boolean") {
-        result[propName] = false;
-        continue;
-      }
-      if (ts === "number" || ts === "integer") {
-        result[propName] = 0;
-        continue;
-      }
-      if (ts.includes("/* date-time */")) {
-        result[propName] = "2025-01-01T00:00:00";
-        continue;
-      }
-      if (ts.includes("/* date */")) {
-        result[propName] = "2025-01-01";
-        continue;
-      }
-      if (ts.includes("/* time */")) {
-        result[propName] = "00:00:00";
-        continue;
-      }
-      if (ts.includes("/* duration */")) {
-        result[propName] = "PT1H";
-        continue;
-      }
-      // Fixed literal (single quoted value, no union)
-      if (ts.startsWith('"') && !ts.includes("|")) {
-        result[propName] = JSON.parse(ts);
-        continue;
-      }
-      if (ts === "string" || ts.startsWith('"')) {
-        result[propName] = "string";
-        continue;
-      }
-      if (ts.endsWith("[]")) {
-        result[propName] = [];
-        continue;
-      }
-      result[propName] = "string";
-      continue;
-    }
-
-    // Shallow-complex: all inner props are non-complex — fill with tryGenShallowMock
-    if (resolved.complex) {
-      if (resolved.ts.endsWith("[]")) {
-        // Array type (e.g. TextType[], KeyValueStructure[]) — one-element sample (multi: bounds-clamped)
-        const itemType = resolved.ts.slice(0, -2);
-        const shallow = netexLibrary[itemType] ? tryFakeShallow(netexLibrary, itemType) : null;
-        if (shallow) {
-          result[propName] = repeat(shallow, reps(schema));
-          continue;
-        }
-      } else if (shape.kind === "ref") {
-        // Single ref (e.g. PassengerCapacity → PassengerCapacityStructure)
-        const shallow = netexLibrary[shape.target] ? tryFakeShallow(netexLibrary, shape.target) : null;
-        if (shallow) {
-          result[propName] = shallow;
-          continue;
-        }
-      }
-    }
-
-    // Non-shallow refArray — empty array fallback
-    if (shape.kind === "refArray") {
-      result[propName] = [];
-      continue;
-    }
-
-    // Complex types with nested complexity — omit to keep fake shallow
+  // Enum name (stamped enumeration); a `T[]` here is an xsd:list of enum tokens
+  const lastHop = resolved.via?.[resolved.via.length - 1];
+  if (lastHop?.rule === "enum") {
+    const enumDef = netexLibrary[lastHop.name];
+    if (enumDef?.enum) return resolved.ts.endsWith("[]") ? [enumDef.enum[0]] : enumDef.enum[0];
   }
 
-  return result;
+  // Reference type
+  const shape = classifySchema(schema);
+  if (shape.kind === "ref") {
+    const targetDef = netexLibrary[shape.target];
+    const role = defRole(targetDef);
+    if (role === "reference") return fakeRef(netexLibrary, shape.target);
+    if (role === "abstract" && targetDef?.["x-netex-sg-members"]) {
+      return fakeRef(netexLibrary, resolveConcreteElement(netexLibrary, shape.target));
+    }
+    if (role === "collection") return [];
+
+    // Empty-object types (e.g. Extensions — xsd:any wrapper, no properties).
+    // Skip — emitting content for an element-only empty type causes validation errors
+    const resolvedTarget = resolveRefTarget(netexLibrary, shape.target);
+    const resolvedDef = netexLibrary[resolvedTarget];
+    if (resolvedDef && resolvedDef.type === "object" && !resolvedDef.properties && !resolvedDef.allOf) return undefined;
+
+    // Unannotated collection wrapper (e.g. keyList → KeyListStructure, privateCodes → PrivateCodesStructure)
+    if (resolvedDef && !resolvedDef["x-netex-role"] && !resolvedDef["x-netex-atom"]) {
+      const child = fakeCollectionWrapper(netexLibrary, resolvedTarget, reps);
+      if (child) return child;
+    }
+
+    // Atom types (simpleObj)
+    const atom = resolveAtom(netexLibrary, shape.target);
+    if (atom === "simpleObj") return tryFakeShallow(netexLibrary, shape.target) ?? {};
+    // Single-prop atom collapses to primitive — check format on terminal def
+    if (atom && atom !== "array") {
+      const fmt = netexLibrary[resolveRefTarget(netexLibrary, shape.target)]?.format;
+      if (fmt === "duration") return "PT1H";
+      if (fmt === "date-time") return "2025-01-01T00:00:00";
+      if (fmt === "date") return "2025-01-01";
+      if (fmt === "time") return "00:00:00";
+      if (atom === "number" || atom === "integer") return 0;
+      if (atom === "boolean") return false;
+      return "string";
+    }
+  }
+
+  // Primitives
+  if (!resolved.complex) {
+    const ts = resolved.ts;
+    if (ts === "boolean") return false;
+    if (ts === "number" || ts === "integer") return 0;
+    if (ts.includes("/* date-time */")) return "2025-01-01T00:00:00";
+    if (ts.includes("/* date */")) return "2025-01-01";
+    if (ts.includes("/* time */")) return "00:00:00";
+    if (ts.includes("/* duration */")) return "PT1H";
+    // Fixed literal (single quoted value, no union)
+    if (ts.startsWith('"') && !ts.includes("|")) return JSON.parse(ts);
+    if (ts === "string" || ts.startsWith('"')) return "string";
+    // xsd:list of primitives: one token
+    if (ts.endsWith("[]")) return [{ number: 0, integer: 0, boolean: false }[ts.slice(0, -2)] ?? "string"];
+    return "string";
+  }
+
+  // Shallow-complex: all inner props are non-complex
+  if (resolved.ts.endsWith("[]")) {
+    // Wrapper resolving to T[] (e.g. TextType[], KeyValueStructure[]) — one-element sample
+    const itemType = resolved.ts.slice(0, -2);
+    const shallow = netexLibrary[itemType] ? tryFakeShallow(netexLibrary, itemType) : null;
+    if (shallow) return [shallow];
+  } else if (shape.kind === "ref") {
+    // Single ref (e.g. PassengerCapacity → PassengerCapacityStructure)
+    const shallow = netexLibrary[shape.target] ? tryFakeShallow(netexLibrary, shape.target) : null;
+    if (shallow) return shallow;
+  }
+
+  // Non-shallow refArray — empty array fallback
+  if (shape.kind === "refArray") return [];
+
+  // Complex types with nested complexity — omit to keep fake shallow
+  return undefined;
 }
 
 // ── Interface-shape transform ────────────────────────────────────────────────

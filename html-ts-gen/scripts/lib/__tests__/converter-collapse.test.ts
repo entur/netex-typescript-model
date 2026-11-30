@@ -2,8 +2,7 @@
 import { describe, it, expect, beforeAll } from "vitest";
 import { dirname } from "node:path";
 import type { NetexLibrary } from "../types.js";
-import { collectRequired } from "../schema-nav.js";
-import { collectChoiceGroups } from "../data-faker.js";
+import { collectRequired, collectChoiceGroups } from "../schema-nav.js";
 import { assemblyConfig, converterMissing, requireXsd, runConverter, xsdRoot } from "./test-helpers.js";
 
 const ROOT = "Vehicle";
