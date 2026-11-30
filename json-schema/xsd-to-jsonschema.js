@@ -664,8 +664,9 @@ class XsdToJsonSchema {
     for (const a of getChildren(node, XSD_NS, "attribute")) {
       const name = attr(a, "name");
       if (!name) continue;
+      const st = attr(a, "type") ? null : getFirstChild(a, XSD_NS, "simpleType");
       const schema = this.withDescription(
-        this.resolveTypeRef(attr(a, "type") || "xsd:string"),
+        st ? this.convertSimpleType(st) : this.resolveTypeRef(attr(a, "type") || "xsd:string"),
         this.extractDescription(a),
       );
       schema.xml = { attribute: true };
