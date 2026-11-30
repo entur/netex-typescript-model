@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeAll } from "vitest";
-import type { CollapseOpts } from "../collapse.js";
-import { defRole } from "../classify.js";
+import { type CollapseOpts, buildTypeOverrides } from "../collapse.js";
+import { defRole, refTarget } from "../classify.js";
 import { fake, flattenFake, buildXml } from "../data-faker.js";
 import { makeInlineCodeBlock } from "../to-xml-shape.js";
 import { flattenAllOf, buildExclSet } from "../schema-nav.js";
@@ -201,6 +201,32 @@ describe.each(TEST_ENTITIES)("$name collapsed roundtrip (interface shape)", (ent
     const xml = buildXml(entity.name, xmlShape);
     const full = wrapInPublicationDelivery(entity, xml);
     const { valid, stderr } = validateWithXmllint(full);
+    if (valid) return;
+    const errors = nonKeyrefErrors(stderr);
+    expect(errors, `xmllint errors:\n${errors.join("\n")}`).toEqual([]);
+  });
+});
+
+// ── Group F: collapsed collections carry 2 items (#53 L2) ──────────────────
+
+/** Canonical names of props whose collection-role ref gets a collapse override. */
+const collapsedCollections = (name: string): string[] => {
+  const overrides = buildTypeOverrides(netexLibrary, name, COLLAPSE_BOTH);
+  return flattenAllOf(netexLibrary, name)
+    .filter((p) => overrides.has(p.prop[1]) && defRole(netexLibrary[refTarget(p.schema) ?? ""]) === "collection")
+    .map((p) => p.prop[1]);
+};
+
+describe.each(TEST_ENTITIES)("$name collapsed roundtrip, fill: multi", (entity) => {
+  it("flattenFake keeps 2 items per collapsed collection; mapping → xmllint", { timeout: 60_000 }, () => {
+    const shapeFn = evalCollapsedMapping(entity.name);
+    const raw = fake(netexLibrary, entity.name, { fill: "multi" });
+    const flat = flattenFake(netexLibrary, entity.name, raw, { collapse: COLLAPSE_BOTH });
+    for (const k of collapsedCollections(entity.name)) {
+      expect(flat[k], `${entity.name}.${k}`).toHaveLength(2);
+    }
+    const xml = buildXml(entity.name, shapeFn(flat));
+    const { valid, stderr } = validateWithXmllint(wrapInPublicationDelivery(entity, xml));
     if (valid) return;
     const errors = nonKeyrefErrors(stderr);
     expect(errors, `xmllint errors:\n${errors.join("\n")}`).toEqual([]);
