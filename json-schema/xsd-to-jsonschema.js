@@ -1303,8 +1303,9 @@ function collapseTransparent(schema) {
       const wrapperSource = wrapper["x-netex-source"];
 
       // Structural keys to copy from target
+      // $ref too: a target that is itself an alias must keep pointing on, or the wrapper ends up empty.
       const COPY_KEYS = [
-        "allOf", "properties", "type", "enum", "items", "required",
+        "$ref", "allOf", "properties", "type", "enum", "items", "required",
         "anyOf", "oneOf", "pattern", "minimum", "maximum",
         "minLength", "maxLength", "format", "x-netex-choice-groups",
       ];
@@ -1341,7 +1342,7 @@ function collapseTransparent(schema) {
       }
 
       // Stamp reduction annotation
-      wrapper["x-netex-reduced"] = [targetName];
+      wrapper["x-netex-reduced"] = [...(wrapper["x-netex-reduced"] || []), targetName];
 
       // Delete target
       delete defs[targetName];
@@ -1355,8 +1356,10 @@ function collapseTransparent(schema) {
   }
 
   if (totalCollapsed > 0) {
-    schema["x-netex-collapsed"] = totalCollapsed;
-    print(`Collapsed ${totalCollapsed} transparent wrappers`);
+    // A wrapper can absorb a chain of aliases; count wrappers, not absorbed targets.
+    const wrappers = Object.values(defs).filter((d) => d["x-netex-reduced"]).length;
+    schema["x-netex-collapsed"] = wrappers;
+    print(`Collapsed ${wrappers} transparent wrappers (${totalCollapsed} targets absorbed)`);
   }
 
   return schema;
