@@ -207,13 +207,14 @@ describe.each(TEST_ENTITIES)("$name collapsed roundtrip (interface shape)", (ent
   });
 });
 
-// ── Group F: collapsed collections carry 2 items (#53 L2) ──────────────────
+// ── Group F: collapsed-collection roundtrip, 2 items per collection (red until #49) ──
+// Fails today: fake() fills _RelStructure collections with [], so collapsed collections come out empty.
 
 // collapseCollections alone only overrides collection-role props
 const collapsedCollections = (name: string): string[] =>
   [...buildTypeOverrides(netexLibrary, name, { collapseCollections: true }).keys()];
 
-describe.each(TEST_ENTITIES)("$name collapsed roundtrip, fill: multi", (entity) => {
+describe.each(TEST_ENTITIES)("$name collapsed-collection roundtrip (2 items each, known red until #49)", (entity) => {
   it("flattenFake keeps 2 items per collapsed collection; mapping → xmllint", { timeout: 60_000 }, () => {
     const shapeFn = evalCollapsedMapping(entity.name);
     const raw = fake(netexLibrary, entity.name, { fill: "multi" });
