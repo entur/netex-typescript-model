@@ -4,7 +4,7 @@
  * (removeNSPrefix), because GML uses unprefixed XSD tags.
  */
 import { describe, it, expect } from "vitest";
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { XMLParser } from "fast-xml-parser";
 import type { Def } from "../types.js";
@@ -43,15 +43,27 @@ const toN = (raw: Record<string, any>[]): N[] =>
 const local = (q: string) => q.slice(q.indexOf(":") + 1);
 const kid = (n: N, tag: string) => n.kids.find((k) => k.tag === tag);
 
-const files = [...new Set(Object.values(lib).map((d) => d["x-netex-source"] as string).filter(Boolean))];
-const schemas = files.map((f) => ({
-  file: f,
-  top: toN(parser.parse(readFileSync(join(root, f), "utf-8"))).find((n) => n.tag === "schema")?.kids ?? [],
-}));
+const topOf = (f: string): N[] =>
+  toN(parser.parse(readFileSync(join(root, f), "utf-8"))).find((n) => n.tag === "schema")?.kids ?? [];
 
-const groups = new Map(
-  schemas.flatMap((s) => s.top.filter((n) => n.tag === "group" && n.attrs.name).map((n) => [n.attrs.name, n] as const)),
-);
+// The converter loads every XSD, so base types can use groups from files that own no base def.
+const allFiles = (readdirSync(root, { recursive: true }) as string[]).filter((f) => f.endsWith(".xsd")).sort();
+const tops = new Map(allFiles.map((f) => [f, topOf(f)] as const));
+
+// shortcut: first definition wins in sorted path order, not the converter's include order; matters only for duplicate group names.
+const groups = [...tops.values()]
+  .flatMap((top) => top.filter((n) => n.tag === "group" && n.attrs.name))
+  .reduce((m, n) => (m.has(n.attrs.name) ? m : m.set(n.attrs.name, n)), new Map<string, N>());
+
+const files = [...new Set(Object.values(lib).map((d) => d["x-netex-source"] as string).filter(Boolean))];
+const schemas = files.map((f) => ({ file: f, top: tops.get(f) ?? topOf(f) }));
+
+/** A named group's body; throws on an unknown ref so a missing group can't silently empty a walk. */
+const groupBody = (ref: string): N[] => {
+  const g = groups.get(local(ref));
+  if (!g) throw new Error(`unknown group ref '${ref}'`);
+  return g.kids;
+};
 
 /** Top-level complexTypes plus elements with an inline complexType, keyed to the def they produce. */
 const types = schemas.flatMap((s) =>
@@ -80,7 +92,7 @@ function walk(n: N, ctx: Occ, rep: boolean): { parts: Particle[]; choices: numbe
   const eff = occurs(n, ctx);
   if (n.tag === "element") return { parts: [{ name: local(n.attrs.name ?? n.attrs.ref), repeated: rep, ...eff }], choices: 0 };
   const repHere = rep || n.attrs.maxOccurs === "unbounded" || Number(n.attrs.maxOccurs ?? 1) > 1;
-  const body = n.tag === "group" ? (groups.get(local(n.attrs.ref ?? ""))?.kids ?? []) : n.kids;
+  const body = n.tag === "group" ? groupBody(n.attrs.ref ?? "") : n.kids;
   const alts = body.filter((k) => PARTICLES.has(k.tag));
   const multi = n.tag === "choice" && alts.length > 1;
   const altCtx: Occ = multi ? { amin: 0, pmin: 1, max: eff.max } : eff;
