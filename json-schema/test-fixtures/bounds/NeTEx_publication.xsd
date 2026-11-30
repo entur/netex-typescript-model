@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- #55: minItems/maxItems from min/maxOccurs. -->
+<xsd:schema xmlns:xsd="http://www.w3.org/2001/XMLSchema" xmlns="urn:t" targetNamespace="urn:t" elementFormDefault="qualified">
+	<xsd:complexType name="Bounds">
+		<xsd:sequence>
+			<xsd:element name="Max2" type="xsd:string" maxOccurs="2"/>
+			<xsd:element name="Max5" type="xsd:string" minOccurs="0" maxOccurs="5"/>
+			<xsd:element name="Min2" type="xsd:string" minOccurs="2" maxOccurs="unbounded"/>
+			<xsd:element name="Unb" type="xsd:string" maxOccurs="unbounded"/>
+			<!-- 3 x 2 = 6 -->
+			<xsd:sequence maxOccurs="3">
+				<xsd:element name="Mul" type="xsd:string" maxOccurs="2"/>
+			</xsd:sequence>
+			<!-- unbounded container wins -->
+			<xsd:sequence maxOccurs="unbounded">
+				<xsd:element name="UnbOuter" type="xsd:string" maxOccurs="2"/>
+			</xsd:sequence>
+			<!-- unbounded element wins -->
+			<xsd:sequence maxOccurs="3">
+				<xsd:element name="UnbInner" type="xsd:string" maxOccurs="unbounded"/>
+			</xsd:sequence>
+			<!-- 2 x 2 both ways -->
+			<xsd:sequence minOccurs="2" maxOccurs="2">
+				<xsd:element name="MinMul" type="xsd:string" minOccurs="2" maxOccurs="2"/>
+			</xsd:sequence>
+			<!-- minItems counts once present: optional container keeps it, required does not -->
+			<xsd:sequence minOccurs="0">
+				<xsd:element name="OptMin" type="xsd:string" minOccurs="2" maxOccurs="unbounded"/>
+			</xsd:sequence>
+			<!-- alternatives of a 2+ particle choice restart at min 1 -->
+			<xsd:choice minOccurs="2" maxOccurs="4">
+				<xsd:element name="Alt1" type="xsd:string"/>
+				<xsd:element name="Alt2" type="xsd:string"/>
+			</xsd:choice>
+			<!-- like gml:EnvelopeType: the alternative's own min survives -->
+			<xsd:choice>
+				<xsd:element name="Lone" type="xsd:string"/>
+				<xsd:element name="Pair" type="xsd:string" minOccurs="2" maxOccurs="2"/>
+			</xsd:choice>
+		</xsd:sequence>
+	</xsd:complexType>
+</xsd:schema>

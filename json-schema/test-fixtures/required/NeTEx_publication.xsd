@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- #18: attribute use="required" lands in `required`. -->
+<xsd:schema xmlns:xsd="http://www.w3.org/2001/XMLSchema" xmlns="urn:t" targetNamespace="urn:t" elementFormDefault="qualified">
+	<xsd:attributeGroup name="IdGroup">
+		<xsd:attribute name="gid" type="xsd:string" use="required"/>
+		<xsd:attribute name="gopt" type="xsd:string"/>
+	</xsd:attributeGroup>
+	<xsd:complexType name="Direct">
+		<xsd:sequence>
+			<xsd:element name="Name" type="xsd:string" minOccurs="0"/>
+		</xsd:sequence>
+		<xsd:attribute name="id" type="xsd:string" use="required"/>
+		<xsd:attribute name="opt" type="xsd:string" use="optional"/>
+		<xsd:attribute name="dflt" type="xsd:string" default="x"/>
+	</xsd:complexType>
+	<xsd:complexType name="ViaGroup">
+		<xsd:attributeGroup ref="IdGroup"/>
+	</xsd:complexType>
+	<xsd:complexType name="Simple">
+		<xsd:simpleContent>
+			<xsd:extension base="xsd:string">
+				<xsd:attribute name="ref" type="xsd:string" use="required"/>
+				<xsd:attribute name="lang" type="xsd:string"/>
+			</xsd:extension>
+		</xsd:simpleContent>
+	</xsd:complexType>
+	<xsd:complexType name="Extended">
+		<xsd:complexContent>
+			<xsd:extension base="Direct">
+				<xsd:attribute name="extId" type="xsd:string" use="required"/>
+			</xsd:extension>
+		</xsd:complexContent>
+	</xsd:complexType>
+</xsd:schema>

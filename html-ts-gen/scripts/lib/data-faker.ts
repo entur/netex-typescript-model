@@ -13,9 +13,58 @@ import type { NetexLibrary, Def, FlatProperty } from "./types.js";
 import type { CollapseOpts } from "./collapse.js";
 import { collapseRef, collapseColl, collapseCollAsRef } from "./collapse.js";
 import { classifySchema, defRole, isDynNocRef, isRefType } from "./classify.js";
-import { flattenAllOf } from "./schema-nav.js";
+import { flattenAllOf, collectRequired } from "./schema-nav.js";
 import { resolvePropertyType, resolveAtom } from "./type-res.js";
 import { resolveConcreteElement } from "./dep-graph.js";
+import { deref } from "./util.js";
+
+/** Items per array in `fill: "multi"` mode, before minItems/maxItems clamping. */
+const MULTI_ITEMS = 2;
+
+/** One non-repeating `xsd:choice`, as stamped by the converter in `x-netex-choice-groups`. */
+export interface ChoiceGroup {
+  /** Property names per alternative, in XSD order (nested choices contribute their names too). */
+  alts: string[][];
+  /** True when the choice must occur (effective minOccurs >= 1, no empty alternative). */
+  required: boolean;
+}
+
+/** Opt-in fill modes for `fake`. Omitted: every prop, one item per array. */
+export interface FakeOpts {
+  /** `required`: only `collectRequired` props plus the first alternative of each required choice group.
+   *  `multi`: `max(minItems, 2)` items per filled array, capped at `maxItems`. */
+  fill?: "required" | "multi";
+}
+
+/**
+ * Collect `x-netex-choice-groups` along the `$ref`/`allOf` inheritance chain, base first.
+ * @param {NetexLibrary} netexLibrary JSON Schema definitions.
+ * @param {string} name Definition name.
+ * @returns {ChoiceGroup[]} Groups in stamped order (innermost choice first within one schema object).
+ */
+export function collectChoiceGroups(netexLibrary: NetexLibrary, name: string): ChoiceGroup[] {
+  const visited = new Set<string>();
+  const own = (s: Def): ChoiceGroup[] => s["x-netex-choice-groups"] ?? [];
+  const walk = (n: string): ChoiceGroup[] => {
+    if (visited.has(n)) return [];
+    visited.add(n);
+    const def = netexLibrary[n];
+    if (!def) return [];
+    if (def.$ref) return walk(deref(def.$ref));
+    const inherited = (def.allOf ?? []).flatMap((e: Def) => (e.$ref ? walk(deref(e.$ref)) : own(e)));
+    return [...inherited, ...own(def)];
+  };
+  return walk(name);
+}
+
+/**
+ * Names `fake` must never emit: each group keeps its first alternative and suppresses names that
+ * appear only in its other alternatives; a suppressed name stays out even if a later group's first
+ * alternative lists it (e.g. Timeband → StartTime, EndTime, DayOffset).
+ */
+function suppressedByChoice(groups: ChoiceGroup[]): Set<string> {
+  return new Set(groups.flatMap((g) => g.alts.slice(1).flat().filter((n) => !g.alts[0].includes(n))));
+}
 
 // ── Code generation helpers ──────────────────────────────────────────────────
 
@@ -156,7 +205,11 @@ function resolveRefTarget(netexLibrary: NetexLibrary, name: string): string {
  * Returns an object with one key (the child element name) mapped to a
  * one-element array containing a fake child, or null if the pattern doesn't match.
  */
-function fakeCollectionWrapper(netexLibrary: NetexLibrary, structName: string): Record<string, unknown> | null {
+function fakeCollectionWrapper(
+  netexLibrary: NetexLibrary,
+  structName: string,
+  reps: (arraySchema: Def) => number,
+): Record<string, unknown> | null {
   const def = netexLibrary[structName];
   if (!def?.properties) return null;
   const keys = Object.keys(def.properties);
@@ -168,8 +221,13 @@ function fakeCollectionWrapper(netexLibrary: NetexLibrary, structName: string): 
   if (itemShape.kind !== "ref" && itemShape.kind !== "refArray") return null;
   const itemTarget = itemShape.kind === "ref" ? itemShape.target : itemShape.target;
   const shallow = tryFakeShallow(netexLibrary, itemTarget);
-  if (shallow) return { [keys[0]]: [shallow] };
+  if (shallow) return { [keys[0]]: repeat(shallow, reps(childSchema)) };
   return null;
+}
+
+/** `n` shallow copies of `item`. */
+function repeat(item: Record<string, unknown>, n: number): Record<string, unknown>[] {
+  return Array.from({ length: n }, () => ({ ...item }));
 }
 
 /**
@@ -177,18 +235,38 @@ function fakeCollectionWrapper(netexLibrary: NetexLibrary, structName: string): 
  *
  * Uses `flattenAllOf` (pre-inline) to collect all properties, then fills
  * each with a sensible default value based on its resolved type.
+ *
+ * Choices: reads `x-netex-choice-groups` along the inheritance chain when present
+ * (first alternative of each group), else falls back to the flat `x-netex-choice` stamp.
+ *
+ * @param {NetexLibrary} netexLibrary JSON Schema definitions.
+ * @param {string} name Definition name.
+ * @param {FakeOpts} [opts] Opt-in fill mode; default fills every prop with one item per array.
+ * @returns {Record<string, unknown>} Stem object, input for `serialize`.
  */
-export function fake(netexLibrary: NetexLibrary, name: string): Record<string, unknown> {
+export function fake(netexLibrary: NetexLibrary, name: string, opts?: FakeOpts): Record<string, unknown> {
   const props = flattenAllOf(netexLibrary, name);
   const result: Record<string, unknown> = {};
   const usedChoiceGroups = new Set<string>();
+  const groups = collectChoiceGroups(netexLibrary, name);
+  const suppressed = suppressedByChoice(groups);
+  const keep =
+    opts?.fill === "required"
+      ? new Set([...collectRequired(netexLibrary, name), ...groups.filter((g) => g.required).flatMap((g) => g.alts[0])])
+      : null;
+  // Only a real occurrence array repeats; a wrapper that merely resolves to T[] stays single.
+  const reps = (s: Def): number =>
+    opts?.fill === "multi" && s.type === "array" ? Math.min(Math.max(s.minItems ?? 0, MULTI_ITEMS), s.maxItems ?? Infinity) : 1;
 
   for (const p of props) {
     const propName = p.prop[1];
     const schema = p.schema;
 
-    // xsd:choice — only emit the first alternative from each choice group
-    const choiceGroup = schema["x-netex-choice"] as string[] | undefined;
+    if (keep && !keep.has(p.prop[0])) continue;
+    if (suppressed.has(p.prop[0])) continue;
+
+    // Legacy flat stamp: only emit the first alternative from each choice group
+    const choiceGroup = groups.length ? undefined : (schema["x-netex-choice"] as string[] | undefined);
     if (choiceGroup) {
       const groupKey = choiceGroup.join(",");
       if (usedChoiceGroups.has(groupKey)) continue;
@@ -267,7 +345,7 @@ export function fake(netexLibrary: NetexLibrary, name: string): Record<string, u
       // Unannotated collection wrapper (e.g. keyList → KeyListStructure, privateCodes → PrivateCodesStructure)
       // Single array property, no role/atom — emit one child element
       if (resolvedDef && !resolvedDef["x-netex-role"] && !resolvedDef["x-netex-atom"]) {
-        const child = fakeCollectionWrapper(netexLibrary, resolvedTarget);
+        const child = fakeCollectionWrapper(netexLibrary, resolvedTarget, reps);
         if (child) {
           result[propName] = child;
           continue;
@@ -343,11 +421,11 @@ export function fake(netexLibrary: NetexLibrary, name: string): Record<string, u
     // Shallow-complex: all inner props are non-complex — fill with tryGenShallowMock
     if (resolved.complex) {
       if (resolved.ts.endsWith("[]")) {
-        // Array type (e.g. TextType[], KeyValueStructure[]) — one-element sample
+        // Array type (e.g. TextType[], KeyValueStructure[]) — one-element sample (multi: bounds-clamped)
         const itemType = resolved.ts.slice(0, -2);
         const shallow = netexLibrary[itemType] ? tryFakeShallow(netexLibrary, itemType) : null;
         if (shallow) {
-          result[propName] = [shallow];
+          result[propName] = repeat(shallow, reps(schema));
           continue;
         }
       } else if (shape.kind === "ref") {

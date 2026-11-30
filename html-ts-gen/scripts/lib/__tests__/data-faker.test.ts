@@ -2,6 +2,7 @@ import { describe, it, expect } from "vitest";
 import {
   defaultForType,
   fake,
+  collectChoiceGroups,
   buildXml,
   toXmlShape,
   serialize,
@@ -194,6 +195,77 @@ describe("fake", () => {
     // ItemType is simpleObj so atom path handles it before shallow-complex,
     // but either way the array should be populated
     expect(Array.isArray(result.Items)).toBe(true);
+  });
+});
+
+// ── fake: choice groups + fill modes (#57) ─────────────────────────────────
+
+describe("fake choice groups", () => {
+  const str = { type: "string" };
+  // TimeSpanGroup as the converter stamps it: innermost choice first
+  const timeband: NetexLibrary = {
+    Timeband: {
+      allOf: [
+        { $ref: "#/definitions/Base" },
+        {
+          properties: { Name: str, StartTime: str, StartEvent: str, EndTime: str, EndEvent: str, DayOffset: str, Duration: str },
+          "x-netex-choice-groups": [
+            { alts: [["StartTime"], ["StartEvent"]], required: false },
+            { alts: [["EndTime"], ["EndEvent"]], required: false },
+            { alts: [["EndTime", "EndEvent", "DayOffset"], ["Duration"]], required: true },
+          ],
+        },
+      ],
+    },
+    Base: { type: "object", properties: { id: { ...str, xml: { attribute: true } } }, required: ["id"] },
+  };
+  const TIME_PROPS = ["StartTime", "StartEvent", "EndTime", "EndEvent", "DayOffset", "Duration"];
+  const emitted = (o: Record<string, unknown>) => TIME_PROPS.filter((k) => k in o);
+
+  it("Timeband: first alternative per group, nested suppression wins", () => {
+    expect(emitted(fake(timeband, "Timeband"))).toEqual(["StartTime", "EndTime", "DayOffset"]);
+  });
+
+  it("collectChoiceGroups walks the inheritance chain in order", () => {
+    expect(collectChoiceGroups(timeband, "Timeband").map((g) => g.alts[0])).toEqual([
+      ["StartTime"],
+      ["EndTime"],
+      ["EndTime", "EndEvent", "DayOffset"],
+    ]);
+  });
+
+  it("falls back to flat x-netex-choice when no groups are stamped", () => {
+    const lib: NetexLibrary = {
+      T: {
+        type: "object",
+        properties: { A: { ...str, "x-netex-choice": ["A", "B"] }, B: { ...str, "x-netex-choice": ["A", "B"] }, C: str },
+      },
+    };
+    expect(Object.keys(fake(lib, "T"))).toEqual(["A", "C"]);
+  });
+
+  it("fill: required → collectRequired props plus first alternative of required groups", () => {
+    const out = fake(timeband, "Timeband", { fill: "required" });
+    expect(Object.keys(out).sort()).toEqual(["$id", "DayOffset", "EndTime"]);
+  });
+
+  describe("fill: multi", () => {
+    const lib = (bounds: Record<string, number>): NetexLibrary => ({
+      P: { type: "object", properties: { Items: { type: "array", items: { $ref: "#/definitions/I" }, ...bounds } } },
+      I: { type: "object", properties: { Label: str } },
+    });
+    it.each([
+      [{}, 2],
+      [{ minItems: 3 }, 3],
+      [{ maxItems: 1 }, 1],
+      [{ minItems: 4, maxItems: 4 }, 4],
+    ])("bounds %j → %i items", (bounds, n) => {
+      expect(fake(lib(bounds), "P", { fill: "multi" }).Items).toHaveLength(n);
+    });
+
+    it("default mode keeps one item", () => {
+      expect(fake(lib({ minItems: 3 }), "P").Items).toHaveLength(1);
+    });
   });
 });
 
