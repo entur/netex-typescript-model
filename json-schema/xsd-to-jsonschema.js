@@ -55,19 +55,24 @@ function isBareScalar(schema) {
 }
 
 /**
- * Return direct child elements matching the given namespace URI and local name.
+ * Return direct child elements matching the given namespace URI and local name, in document order.
  * Does NOT recurse — only immediate children.
+ * @param {Node} parent
+ * @param {string|null} ns - namespace URI, or null for any
+ * @param {string|Set<string>} localName - one local name, or a set of accepted names
+ * @returns {Node[]}
  */
 function getChildren(parent, ns, localName) {
   const result = [];
   if (!parent) return result;
   const children = parent.getChildNodes();
+  const match = typeof localName === "string" ? (n) => n === localName : (n) => localName.has(n);
   // Indexed loop — for-of doesn't work on Java NodeList
   for (let i = 0; i < children.getLength(); i++) {
     const c = children.item(i);
     if (
       c.getNodeType() === NodeConst.ELEMENT_NODE &&
-      c.getLocalName() === localName &&
+      match(c.getLocalName()) &&
       (ns === null || c.getNamespaceURI() === ns)
     ) {
       result.push(c);
@@ -393,26 +398,11 @@ class XsdToJsonSchema {
 
   convertTopLevelElement(el) {
     const desc = this.extractDescription(el);
-    const typeName = attr(el, "type");
-    if (typeName) {
-      return this.withDescription(this.resolveTypeRef(typeName), desc);
-    }
-
-    const ct = getFirstChild(el, XSD_NS, "complexType");
-    if (ct) {
-      const result = this.convertComplexType(ct);
-      if (desc && !result.description) result.description = desc;
-      return result;
-    }
-
-    const st = getFirstChild(el, XSD_NS, "simpleType");
-    if (st) {
-      const result = this.convertSimpleType(st);
-      if (desc && !result.description) result.description = desc;
-      return result;
-    }
-
-    return desc ? { description: desc } : {};
+    if (attr(el, "type")) return this.withDescription(this.elementTypeSchema(el), desc);
+    // Inline types keep their own description; the element's fills in when they have none.
+    const result = this.elementTypeSchema(el);
+    if (desc && !result.description) result.description = desc;
+    return result;
   }
 
   convertComplexType(ct) {
@@ -462,17 +452,8 @@ class XsdToJsonSchema {
   convertSimpleContent(sc) {
     const ext = getFirstChild(sc, XSD_NS, "extension");
     if (ext) {
-      const base = attr(ext, "base");
-      const baseSchema = this.resolveTypeRef(base);
-
-      const properties = { value: baseSchema };
-      const required = [];
-      this.processAttributes(ext, properties, required);
-      this.inlineAttributeGroups(ext, properties, required);
-
-      const result = { type: "object", properties };
-      if (required.length > 0) result.required = [...new Set(required)];
-      return result;
+      const c = this.extractContent(ext); // attributes only: simpleContent has no particles
+      return { type: "object", ...c, properties: { value: this.resolveTypeRef(attr(ext, "base")), ...c.properties } };
     }
 
     const restr = getFirstChild(sc, XSD_NS, "restriction");
@@ -586,13 +567,7 @@ class XsdToJsonSchema {
 
   /** XSD particle children (element, group, choice, sequence, all) of a node. */
   particles(node) {
-    const out = [];
-    const children = node.getChildNodes();
-    for (let i = 0; i < children.getLength(); i++) {
-      const c = children.item(i);
-      if (c.getNodeType() === NodeConst.ELEMENT_NODE && c.getNamespaceURI() === XSD_NS && PARTICLE_TAGS.has(c.getLocalName())) out.push(c);
-    }
-    return out;
+    return getChildren(node, XSD_NS, PARTICLE_TAGS);
   }
 
   /** minOccurs/maxOccurs of a particle; "unbounded" → Infinity. */
@@ -1298,51 +1273,15 @@ function collapseTransparent(schema) {
       // Guard: wrapper or target may have been deleted earlier in this iteration
       if (!wrapper || !target) continue;
 
-      // Keep wrapper's metadata
-      const wrapperDesc = wrapper.description;
-      const wrapperSource = wrapper["x-netex-source"];
-
-      // Structural keys to copy from target
-      // $ref too: a target that is itself an alias must keep pointing on, or the wrapper ends up empty.
-      const COPY_KEYS = [
-        "$ref", "allOf", "properties", "type", "enum", "items", "required",
-        "anyOf", "oneOf", "pattern", "minimum", "maximum",
-        "minLength", "maxLength", "format", "x-netex-choice-groups",
-      ];
-
-      // Remove wrapper's $ref or allOf (unwrap pattern 1 or 2)
-      delete wrapper.$ref;
-      delete wrapper.allOf;
-
-      // Copy structural keys from target
-      for (const key of COPY_KEYS) {
-        if (target[key] !== undefined) {
-          wrapper[key] = target[key];
-        }
-      }
-
-      // Description: prefer wrapper's, fall back to target's
-      if (wrapperDesc) {
-        wrapper.description = wrapperDesc;
-      } else if (target.description) {
-        wrapper.description = target.description;
-      }
-
-      // Keep wrapper's x-netex-source
-      if (wrapperSource) {
-        wrapper["x-netex-source"] = wrapperSource;
-      }
-
-      // Inherit annotations from target if not on wrapper
-      const ANNOTATIONS = ["x-netex-role", "x-netex-atom", "x-netex-mixed", "x-netex-frames", "x-netex-substitutionGroup", "x-netex-sg-members"];
-      for (const ann of ANNOTATIONS) {
-        if (wrapper[ann] === undefined && target[ann] !== undefined) {
-          wrapper[ann] = target[ann];
-        }
-      }
-
-      // Stamp reduction annotation
-      wrapper["x-netex-reduced"] = [...(wrapper["x-netex-reduced"] || []), targetName];
+      // Absorb: the target is the base, the wrapper's own keys (description, source, role…) win.
+      // Its $ref/allOf pointed at the target, so they go; a target that is itself an alias keeps
+      // its $ref and is followed on the next iteration. Both trails carry into x-netex-reduced.
+      const { $ref, allOf, ...own } = wrapper;
+      defs[wrapperName] = {
+        ...target,
+        ...own,
+        "x-netex-reduced": [...(own["x-netex-reduced"] || []), targetName, ...(target["x-netex-reduced"] || [])],
+      };
 
       // Delete target
       delete defs[targetName];

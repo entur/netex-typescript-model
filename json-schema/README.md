@@ -98,7 +98,7 @@ Stamped on the schema object that holds `properties` (the definition itself, or 
 - **`maxItems`:** effective max when finite.
 - **`minItems`:** the count once the property is present: the product of `max(minOccurs, 1)`, restarting at 1 inside an alternative of a multi-alternative choice. Emitted when > 1.
 - **`required`:** effective min ≥ 1, where each alternative of a multi-alternative choice counts as 0. Elements under an optional `sequence`/`group ref` are not required.
-- **Attributes:** `use="required"` adds the name to `required` on every path: plain complexType, complexContent extension, simpleContent extension, and inlined attribute groups.
+- **Attributes:** `use="required"` adds the name to `required` on every path: plain complexType, complexContent extension and restriction, simpleContent extension, and inlined attribute groups. simpleContent restrictions are not read (their `use="required"` restates the base, e.g. every `*RefStructure` re-declaring `ref`).
 - **complexContent restriction:** emitted as `allOf: [baseRef, { required }]` with what the restriction body requires (e.g. an entity's `id use="required"`); its particles are not re-emitted as properties. Without required names it stays a bare `$ref`.
 
 ### `x-netex-deprecated` (boolean, per-property)
@@ -107,4 +107,4 @@ Stamped per-property by `annotateDeprecated()`. Set to `true` on properties whos
 
 ### `x-netex-collapsed` (number)
 
-Top-level schema annotation (not per-definition). Set by `collapseTransparent()` when invoked via the `--collapse` CLI flag. Records the total number of transparent wrapper definitions inlined during collapse. Only applies to sub-graph outputs.
+Top-level schema annotation (not per-definition). Set by `collapseTransparent()` when invoked via the `--collapse` CLI flag. Records how many definitions absorbed a transparent target during collapse; each lists what it absorbed (a whole alias chain, in order) in `x-netex-reduced`. Only applies to sub-graph outputs.
