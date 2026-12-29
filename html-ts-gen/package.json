@@ -9,7 +9,7 @@
     "validate:jsonschema": "tsx scripts/validate-generated-schemas.ts"
   },
   "dependencies": {
-    "zod": "^3.23"
+    "zod": "^4.6"
   },
   "devDependencies": {
     "@types/json-schema": "^7.0.15",
